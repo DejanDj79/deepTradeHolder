@@ -111,7 +111,14 @@ After building, reload/restart DeepCharts and look under **Indicators → Person
 ## High-impact economic news (desktop personal indicator)
 
 The chart displays a countdown and scheduled release title during the configured
-warning window (10 minutes by default), even while the position is flat.
+pre-news warning window (10 minutes by default), even while the position is flat.
+At the scheduled release time the banner briefly shows NEWS RELEASE TIME, then
+POST-NEWS WARNING with the remaining time in the post-release interval (5 minutes
+by default). Set **Warning minutes after release** to 0 to disable the post-news
+interval. The countdown is based on the scheduled time, not confirmation of
+publication. Recently observed releases are retained in memory during the
+post-news interval if they disappear from a refreshed feed; if the indicator is
+reloaded after a release, a removed event may no longer be available.
 News is informational only; it never submits, cancels or blocks orders.
 
 The independent Windows PowerShell script fetches the documented, no-key
