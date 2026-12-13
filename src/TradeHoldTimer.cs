@@ -243,7 +243,6 @@ public class TradeHoldTimer : Indicator
     private readonly List<IAnnotation[]> _rowCells = new List<IAnnotation[]>();
     private IAnnotation _headerDivider, _statusDivider;
     private readonly List<(IAnnotation Shape, double X1, double Y1, double X2, double Y2, bool IsText)> _layout = new();
-    private IAnnotation _overallStatus;
     private IAnnotation _footer;
 
     private DateTime _lastEntryUtc;
@@ -255,7 +254,9 @@ public class TradeHoldTimer : Indicator
     {
         OnEndCall = CallHandler.HistRT;
         OnResizeCall = CallHandler.HistRT;
-        Description = $"v1.6 | Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
+        // Do not repeat the timer settings in the platform's chart legend.
+        // The registered indicator name is controlled by DeepCharts itself.
+        Description = "";
     }
 
     public override void OnLoad()
@@ -293,7 +294,6 @@ public class TradeHoldTimer : Indicator
             _rowCells.Add(cells);
         }
 
-        _overallStatus = CreateText(true, FontSize);
         _footer = CreateText(false, Math.Max(8, FontSize - 1));
         _newsBanner = CreateText(true, Math.Max(11, FontSize + 1));
         _newsBanner.BackColor = ColorRef.FromRgb(0, 0, 0).WithOpacity(0);
@@ -372,8 +372,13 @@ public class TradeHoldTimer : Indicator
         double line = linePixels / pixelHeight;
         double pad = 8 / pixelHeight;
         double newsLine = Math.Max(19, (FontSize + 1) * 1.8) / pixelHeight;
-        double newsHeight = newsLines == 0 ? 0 : 2 * pad + newsLines * newsLine;
-        double requestedHeight = 5 * pad + (4 + shownRows) * line + newsHeight;
+        double compactGap = 3 / pixelHeight;
+        double newsPad = 4 / pixelHeight;
+        double footerLine = Math.Max(13, (FontSize - 1) * 1.6) / pixelHeight;
+        double newsHeight = newsLines == 0 ? 0 : compactGap + 2 * newsPad + newsLines * newsLine;
+        // Title, column headings, one position row, compact footer, news.
+        // The removed overall status is already represented by STATUS.
+        double requestedHeight = 3 * pad + (2 + shownRows) * line + compactGap + footerLine + newsHeight;
         double layoutScale = Math.Min(1.0, .95 / requestedHeight);
         double panelHeight = requestedHeight * layoutScale;
         double desiredWidth = Math.Max(360, FontSize * 36) / pixelWidth;
@@ -390,7 +395,7 @@ public class TradeHoldTimer : Indicator
         _title.X = textX;
         _title.Y = top + pad * layoutScale;
         _title.FontSize = FontSize + 1;
-        _title.Text = "TRADE HOLD TIMER | v1.6";
+        _title.Text = "TRADE HOLD TIMER | v1.7";
 
         AddBox(_headerDivider, textX, top + (pad + line) * layoutScale,
             right - width * .045, top + (pad + line) * layoutScale + dividerHeight);
@@ -435,38 +440,9 @@ public class TradeHoldTimer : Indicator
 
         double statusDividerY = rowStartY + shownRows * rowSpacing;
         AddBox(_statusDivider, textX, statusDividerY, right - width * .045, statusDividerY + dividerHeight);
-        _overallStatus.X = textX;
-        _overallStatus.Y = statusDividerY + pad * layoutScale;
-        _overallStatus.FontSize = FontSize;
-
-        bool allSafeNow = false;
-
-        if (_lastNetQuantity == 0)
-        {
-            _overallStatus.Text = "POSITION: WAITING";
-            _overallStatus.ForeColor = PanelMutedColor;
-        }
-        else
-        {
-            double youngestSeconds = elapsed.TotalSeconds;
-
-            if (youngestSeconds < MinimumHoldSeconds)
-            {
-                _overallStatus.Text = "POSITION: NOT ALL SAFE";
-                _overallStatus.ForeColor = PositionHoldColor;
-            }
-            else if (youngestSeconds < MinimumHoldSeconds + SafetyBufferSeconds)
-            {
-                _overallStatus.Text = "POSITION: MIN REACHED";
-                _overallStatus.ForeColor = PositionMinColor;
-            }
-            else
-            {
-                allSafeNow = true;
-                _overallStatus.Text = "POSITION: ALL SAFE";
-                _overallStatus.ForeColor = PositionSafeColor;
-            }
-        }
+        // Keep the same audible alert without rendering a duplicate status row.
+        bool allSafeNow = _lastNetQuantity != 0 &&
+            elapsed.TotalSeconds >= MinimumHoldSeconds + SafetyBufferSeconds;
 
         if (allSafeNow)
         {
@@ -484,7 +460,7 @@ public class TradeHoldTimer : Indicator
         }
 
         _footer.X = textX;
-        _footer.Y = _overallStatus.Y + line * layoutScale;
+        _footer.Y = statusDividerY + compactGap * layoutScale;
         _footer.FontSize = Math.Max(8, FontSize - 1);
         _footer.Text = $"Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
 
@@ -493,17 +469,16 @@ public class TradeHoldTimer : Indicator
         _footer.ForeColor = PanelFooterColor;
 
         AddLabel(_title);
-        AddLabel(_overallStatus);
         AddLabel(_footer);
 
         _newsBackground.Visible = false;
         if (_newsBanner.Visible)
         {
-            double newsTop = _footer.Y + (line + pad) * layoutScale;
+            double newsTop = _footer.Y + (footerLine + compactGap) * layoutScale;
             AddBox(_newsBackground, left + width * .025, newsTop,
                 right - width * .025, bottom - pad * layoutScale);
             _newsBanner.X = textX;
-            _newsBanner.Y = newsTop + pad * .5 * layoutScale;
+            _newsBanner.Y = newsTop + newsPad * layoutScale;
             AddLabel(_newsBanner);
         }
         ProjectPanel();
