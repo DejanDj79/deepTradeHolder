@@ -107,6 +107,53 @@ On systems where Documents is redirected to OneDrive, this project prefers the c
 
 After building, reload/restart DeepCharts and look under **Indicators → Personal → Trade Hold Timer**.
 
+
+## High-impact economic news (desktop personal indicator)
+
+The chart displays a countdown and scheduled release title during the configured
+warning window (10 minutes by default), even while the position is flat.
+News is informational only; it never submits, cancels or blocks orders.
+
+The independent Windows PowerShell script fetches the documented, no-key
+[ShowMyTrades economic calendar API](https://showmytrades.com/docs/api/economic-calendar).
+USD high-impact releases are the default; the provider's impact classification
+may differ from a prop firm's restricted-event list. No account data is sent.
+The script writes a local calendar atomically and retains the previous file
+if the download fails. No network request runs inside the indicator.
+
+After building the indicator, run the following from the repository root
+in PowerShell:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools\Install-NewsCalendarTask.ps1
+```
+
+The installer downloads the initial calendar and registers a per-user Windows
+scheduled task (every 15 minutes while logged in). In Trade Hold Timer settings,
+under **News alerts**, paste the absolute calendar path printed by the script.
+Enable the news alert and set the warning interval as desired. Keep the
+repository in its installed location. To refresh manually:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools\Sync-NewsCalendar.ps1
+```
+
+The calendar uses UTC internally; displayed times use the Windows local
+timezone. Synchronize the Windows clock. Missing, malformed or stale calendar
+data produces a visible warning rather than implying there are no news events.
+Tentative release times are explicitly labeled. The indicator reads the file
+through the SDK's desktop personal-only file API; notifications are updated
+on real-time chart calculation callbacks, not an independent wall-clock
+timer. It is not a guarantee of complete coverage or an exact alert on
+inactive charts. Verify provider availability, SDK file access and actual
+chart behavior locally before relying on it.
+
+To uninstall the refresh task:
+
+```powershell
+Unregister-ScheduledTask -TaskName 'deepTradeHolder-NewsCalendar' -Confirm:$false
+```
+
 ## Known limitations
 
 - Trading integration is desktop-only because DeepCharts marks `TradingApi` / `ITradingAPI` as desktop-only.
