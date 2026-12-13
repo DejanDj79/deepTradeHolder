@@ -2,7 +2,7 @@
 
 A DeepCharts C# custom indicator for monitoring the age of active futures entries and making a configurable minimum-hold threshold obvious during fast trading.
 
-## Current version (v1.4)
+## Current version (v1.5)
 
 The panel displays a single net futures position for the selected chart account and symbol. It reads `TradingApi.PositionNetQuantity` and measures time from the most recent observed entry, increase in absolute quantity, or reversal.
 
@@ -16,7 +16,7 @@ LONG → SHORT      = reset timer for the opposite side
 
 Partial exits do not shorten the timer: the inspected API cannot identify which lot was closed. The indicator cannot detect fills that leave the net quantity unchanged between observations, and the timestamp is an observation time rather than a confirmed execution timestamp.
 
-Default timing: **15 seconds minimum + 2 seconds buffer = SAFE at 17 seconds**. The indicator is a timing aid and not a guarantee of prop-firm compliance. Earlier versions were tested on SIM and the user's prop account; v1.4 requires local validation.
+Default timing: **15 seconds minimum + 2 seconds buffer = SAFE at 17 seconds**. The indicator is a timing aid and not a guarantee of prop-firm compliance. Earlier versions were tested on SIM and the user's prop account; v1.5 requires local validation.
 
 ## Settings
 
@@ -36,6 +36,21 @@ The sound fires once when the overall status enters `ALL SAFE`. Adding a new ent
 
 - **Panel position** — `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`; positions the entire panel including the expandable news section
 - **Font size**
+
+### Subgraphs (color palette)
+
+The v1.5 indicator declares named palette series for the panel background, border,
+dividers, title, headings and footer; FLAT, HOLD, MIN REACHED and SAFE states;
+and the background, border and text of the before/release/after, idle and
+calendar-error news states. Before and release share text and border colors.
+
+The annotations use each palette series' PrimaryColor. These series are intended
+only as native color controls: no points are added to them and they are excluded
+from auto-centering. The default colors are unchanged; HOLD and SAFE still
+default to the platform's theme colors. Confirm that the installed DeepCharts
+version lists these palette-only series in Subgraphs and permits editing them.
+Change settings while flat until the effect of the settings dialog on timer
+recalculation has been verified.
 
 ## Requirements
 
