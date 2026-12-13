@@ -20,10 +20,8 @@ public enum TradeHoldPanelPosition
 /// <summary>
 /// Trade Hold Timer for DeepCharts.
 ///
-/// Tracks observed futures position entries through DeepCharts TradingApi.
-/// Each increase in absolute net quantity creates an independent entry timer.
-/// Because ITradingAPI does not expose individual open-lot identity, partial
-/// reductions are matched FIFO for display purposes.
+/// Tracks the chart account's observed net position and the most recent
+/// observed entry/scale-in time. Partial exits do not shorten the hold timer.
 /// </summary>
 public class TradeHoldTimer : Indicator
 {
@@ -63,12 +61,6 @@ public class TradeHoldTimer : Indicator
     public DynamicList AlertName { get; set; } = new DynamicList();
 
     [Category("Layout")]
-    [DisplayName("Visible rows")]
-    [Description("Maximum number of active entry timers shown. When there are more, the newest rows are displayed.")]
-    [VolCustom(CategoryIndex = 2, PropertyIndex = 0, MinValue = 1, MaxValue = 15, IncrementValue = 1)]
-    public int VisibleRows { get; set; } = 5;
-
-    [Category("Layout")]
     [DisplayName("Panel position")]
     [Description("Chart corner for the entire Trade Hold Timer panel, including news alerts.")]
     [VolCustom(CategoryIndex = 2, PropertyIndex = 1)]
@@ -90,7 +82,7 @@ public class TradeHoldTimer : Indicator
     public int NewsWarningMinutes { get; set; } = 10;
 
     [Category("News alerts")]
-    [DisplayName("Calendar file (absolute path)")]
+    [DisplayName("Calendar file override (blank = automatic)")]
     [VolCustom(CategoryIndex = 3, PropertyIndex = 2)]
     public string NewsCalendarPath { get; set; } = "";
 
@@ -134,14 +126,7 @@ public class TradeHoldTimer : Indicator
     private IAnnotation _overallStatus;
     private IAnnotation _footer;
 
-    private sealed class TradeLot
-    {
-        public int Direction;
-        public decimal Quantity;
-        public DateTime OpenedAtUtc;
-    }
-
-    private readonly List<TradeLot> _lots = new List<TradeLot>();
+    private DateTime _lastEntryUtc;
     private decimal _lastNetQuantity;
     private bool _positionStateInitialized;
     private bool _allSafeAlerted;
@@ -150,7 +135,7 @@ public class TradeHoldTimer : Indicator
     {
         OnEndCall = CallHandler.HistRT;
         OnResizeCall = CallHandler.HistRT;
-        Description = $"v1.3 | Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
+        Description = $"v1.4 | Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
     }
 
     public override void OnLoad()
@@ -180,7 +165,7 @@ public class TradeHoldTimer : Indicator
 
         _rows.Clear();
         _rowCells.Clear();
-        for (int i = 0; i < Math.Clamp(VisibleRows, 1, 15); i++)
+        for (int i = 0; i < 1; i++)
         {
             var cells = new IAnnotation[4];
             for (int j = 0; j < 4; j++) cells[j] = CreateText(false, FontSize);
@@ -198,7 +183,7 @@ public class TradeHoldTimer : Indicator
         _nextNewsReadUtc = 0;
         _newsReadError = "";
 
-        _lots.Clear();
+        _lastEntryUtc = DateTime.MinValue;
         _lastNetQuantity = 0;
         _positionStateInitialized = false;
         _allSafeAlerted = false;
@@ -253,7 +238,7 @@ public class TradeHoldTimer : Indicator
         // Size to the displayed rows rather than the configured row capacity.
         // Measure the chart to avoid large gaps on tall charts.
         UpdateNewsBanner(isRt);
-        int shownRows = Math.Max(1, Math.Min(_lots.Count, _rows.Count));
+        const int shownRows = 1;
         int newsLines = _newsBanner.Visible ? _newsBanner.Text.Split('\n').Length : 0;
         double pixelHeight = 650, pixelWidth = 1000;
         try
@@ -271,7 +256,7 @@ public class TradeHoldTimer : Indicator
         double requestedHeight = 5 * pad + (4 + shownRows) * line + newsHeight;
         double layoutScale = Math.Min(1.0, .95 / requestedHeight);
         double panelHeight = requestedHeight * layoutScale;
-        double desiredWidth = Math.Max(320, FontSize * 32) / pixelWidth;
+        double desiredWidth = Math.Max(360, FontSize * 36) / pixelWidth;
         GetPanelBounds(panelHeight, Math.Clamp(desiredWidth, .20, .96), out double left, out double top, out double right, out double bottom);
 
         _layout.Clear();
@@ -285,7 +270,7 @@ public class TradeHoldTimer : Indicator
         _title.X = textX;
         _title.Y = top + pad * layoutScale;
         _title.FontSize = FontSize + 1;
-        _title.Text = "TRADE HOLD TIMER | v1.3";
+        _title.Text = "TRADE HOLD TIMER | v1.4";
 
         AddBox(_headerDivider, textX, top + (pad + line) * layoutScale,
             right - width * .045, top + (pad + line) * layoutScale + dividerHeight);
@@ -304,44 +289,28 @@ public class TradeHoldTimer : Indicator
         double rowStartY = top + (2 * pad + 2 * line) * layoutScale;
         double rowSpacing = line * layoutScale;
 
-        int firstLot = Math.Max(0, _lots.Count - _rows.Count);
-        for (int i = 0; i < _rows.Count; i++)
+        // One net position, one timer: reset on entry, reversal or scale-in.
+        // A reduction cannot prove which lot was closed, so retain the timer.
+        TimeSpan elapsed = _lastNetQuantity == 0 ? TimeSpan.Zero :
+            DateTime.UtcNow - _lastEntryUtc;
+        if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+        ColorRef positionColor = ColorRef.FromRgb(230, 230, 235);
+        string positionStatus = _lastNetQuantity == 0 ? "WAITING" : GetStatus(elapsed, out positionColor);
+        string[] values = {
+            _lastNetQuantity > 0 ? "LONG" : _lastNetQuantity < 0 ? "SHORT" : "FLAT",
+            _lastNetQuantity == 0 ? "--" : Math.Abs(_lastNetQuantity).ToString(),
+            FormatElapsed(elapsed), positionStatus
+        };
+        var cells = _rowCells[0];
+        for (int j = 0; j < 4; j++)
         {
-            var cells = _rowCells[i];
-            if (i >= shownRows)
-            {
-                foreach (var cell in cells) cell.Visible = false;
-                continue;
-            }
-
-            int lotIndex = firstLot + i;
-            string[] values;
-            ColorRef color;
-            if (lotIndex < _lots.Count)
-            {
-                TradeLot lot = _lots[lotIndex];
-                TimeSpan elapsed = DateTime.UtcNow - lot.OpenedAtUtc;
-                if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
-                string status = GetStatus(elapsed, out color);
-                values = new[] { lot.Direction > 0 ? "LONG" : "SHORT",
-                    lot.Quantity.ToString(), FormatElapsed(elapsed), status };
-            }
-            else
-            {
-                color = ColorRef.FromRgb(230, 230, 235);
-                values = new[] { "FLAT", "--", "00:00.0", "WAITING" };
-            }
-
-            for (int j = 0; j < 4; j++)
-            {
-                var cell = cells[j];
-                cell.X = columnX[j];
-                cell.Y = rowStartY + i * rowSpacing;
-                cell.FontSize = FontSize;
-                cell.ForeColor = color;
-                cell.Text = values[j];
-                AddLabel(cell);
-            }
+            var cell = cells[j];
+            cell.X = columnX[j];
+            cell.Y = rowStartY;
+            cell.FontSize = FontSize;
+            cell.ForeColor = positionColor;
+            cell.Text = values[j];
+            AddLabel(cell);
         }
 
         double statusDividerY = rowStartY + shownRows * rowSpacing;
@@ -352,19 +321,14 @@ public class TradeHoldTimer : Indicator
 
         bool allSafeNow = false;
 
-        if (_lots.Count == 0)
+        if (_lastNetQuantity == 0)
         {
             _overallStatus.Text = "POSITION: WAITING";
             _overallStatus.ForeColor = ColorRef.FromRgb(175, 178, 188);
         }
         else
         {
-            DateTime newestOpen = _lots.Max(lot => lot.OpenedAtUtc);
-            TimeSpan youngestElapsed = DateTime.UtcNow - newestOpen;
-            if (youngestElapsed < TimeSpan.Zero)
-                youngestElapsed = TimeSpan.Zero;
-
-            double youngestSeconds = youngestElapsed.TotalSeconds;
+            double youngestSeconds = elapsed.TotalSeconds;
 
             if (youngestSeconds < MinimumHoldSeconds)
             {
@@ -478,11 +442,12 @@ public class TradeHoldTimer : Indicator
         _nextNewsReadUtc = now + 10;
         try
         {
-            var lines = VAn.FileReadAllLines(NewsCalendarPath);
+            string path = string.IsNullOrWhiteSpace(NewsCalendarPath) ? NewsCalendarDefaults.Path : NewsCalendarPath;
+            var lines = VAn.FileReadAllLines(path);
             if (lines == null || lines.Length == 0 || lines.Length > 1001)
                 throw new FormatException("Empty or invalid calendar file.");
             var header = lines[0].Split('|');
-            if (header.Length != 6 || header[0] != "DTHNEWS1" ||
+            if (header.Length != 6 || header[0] != "DTHNEWS2" ||
                 !long.TryParse(header[1], out long fetched) ||
                 !long.TryParse(header[2], out long generated) ||
                 !long.TryParse(header[3], out long from) ||
@@ -524,7 +489,7 @@ public class TradeHoldTimer : Indicator
         catch (Exception)
         {
             // Retain the last good in-memory snapshot, but surface the read failure.
-            _newsReadError = "Calendar file unavailable";
+            _newsReadError = "News file unavailable - run setup";
         }
     }
 
@@ -543,19 +508,13 @@ public class TradeHoldTimer : Indicator
         {
             _newsBackground.BackColor = ColorRef.FromRgb(125, 25, 35);
             _newsBackground.LineColor = ColorRef.FromRgb(190, 65, 75);
-            _newsBanner.Text = "TEST | HIGH IMPACT NEWS | 09:42\n14:30 USD | Non-Farm Payrolls\nPREVIEW ONLY - NOT LIVE NEWS";
+            _newsBanner.Text = "TEST 14:30 USD Non-Farm Payrolls 09:42";
             _newsBanner.Visible = true;
             return;
         }
         if (VAn.IsReplayData)
         {
             _newsBanner.Text = "NEWS | Disabled during replay";
-            _newsBanner.Visible = true;
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(NewsCalendarPath))
-        {
-            _newsBanner.Text = "NEWS | Calendar not configured";
             _newsBanner.Visible = true;
             return;
         }
@@ -606,28 +565,25 @@ public class TradeHoldTimer : Indicator
         long seconds = first.ReleaseUtc - now;
         bool releaseNow = seconds <= 0 && seconds > -5;
         bool postNews = seconds < 0 && !releaseNow;
-        long countdown = postNews ? Math.Max(0, postWindow + seconds) : Math.Max(0, seconds);
-        string phase = releaseNow ? "NEWS RELEASE TIME" :
-            postNews ? "POST-NEWS WARNING" : "HIGH IMPACT NEWS";
         _newsBackground.BackColor = releaseNow ? ColorRef.FromRgb(165, 29, 45) :
             postNews ? ColorRef.FromRgb(105, 67, 24) : ColorRef.FromRgb(125, 25, 35);
         _newsBackground.LineColor = postNews ? ColorRef.FromRgb(190, 133, 60) :
             ColorRef.FromRgb(190, 65, 75);
         _newsBanner.ForeColor = postNews ? ColorRef.FromRgb(255, 211, 150) :
             ColorRef.FromRgb(255, 240, 240);
-        string text = $"{phase} | {countdown / 60:00}:{countdown % 60:00}";
+        string text = "";
         for (int i = 0; i < Math.Min(3, upcoming.Count); i++)
         {
             var news = upcoming[i];
-            // Keep long release titles compact within the shared panel.
-            string title = news.Title.Length > 30 ? news.Title.Substring(0, 27) + "..." : news.Title;
+            string title = news.Title.Length > 27 ? news.Title.Substring(0, 24) + "..." : news.Title;
             string time = UnixEpochUtc.AddSeconds(news.ReleaseUtc).ToLocalTime().ToString("HH:mm");
-            // Indicate other phases when release windows overlap.
-            string marker = news.ReleaseUtc > now ? " [UPCOMING]" :
-                now - news.ReleaseUtc < 5 ? " [DUE]" : " [POST]";
-            text += $"\n{time} {news.Currency} | {title}" +
-                (news.Status == "tentative" ? " [TENTATIVE]" : "") +
-                (upcoming.Count > 1 ? marker : "");
+            long remaining = news.ReleaseUtc - now;
+            long counter = remaining < 0 ? Math.Max(0, postWindow + remaining) : remaining;
+            string timer = remaining <= 0 && remaining > -5 ? "NOW" :
+                (remaining < 0 ? "+" : "") + $"{counter / 60:00}:{counter % 60:00}";
+            if (i > 0) text += "\n";
+            text += $"{time} {news.Currency} {title} {timer}" +
+                (news.Status == "tentative" ? " ?" : "");
         }
         if (upcoming.Count > 3) text += $"\n+{upcoming.Count - 3} more";
         if (!fresh || _newsReadError.Length != 0) text += "\nWARNING: calendar not verified / stale";
@@ -638,94 +594,17 @@ public class TradeHoldTimer : Indicator
 
     private void UpdateTradeLots(decimal net)
     {
-        if (!_positionStateInitialized)
-        {
-            _positionStateInitialized = true;
-            _lastNetQuantity = net;
-
-            // If attached while already in a position, create one observed lot.
-            if (net != 0)
-                AddLot(Math.Sign(net), Math.Abs(net));
-
-            return;
-        }
-
-        if (net == _lastNetQuantity)
-            return;
-
         decimal previous = _lastNetQuantity;
-        bool wasFlat = previous == 0;
-        bool isFlat = net == 0;
-
-        if (wasFlat && !isFlat)
+        if (net == 0)
+            _lastEntryUtc = DateTime.MinValue;
+        else if (!_positionStateInitialized || previous == 0 ||
+            Math.Sign(previous) != Math.Sign(net) || Math.Abs(net) > Math.Abs(previous))
         {
-            _lots.Clear();
-            AddLot(Math.Sign(net), Math.Abs(net));
+            _lastEntryUtc = DateTime.UtcNow;
+            _allSafeAlerted = false;
         }
-        else if (!wasFlat && isFlat)
-        {
-            _lots.Clear();
-        }
-        else if (Math.Sign(previous) != Math.Sign(net))
-        {
-            // Net reversal: the old side is fully closed and the opposite side starts now.
-            _lots.Clear();
-            AddLot(Math.Sign(net), Math.Abs(net));
-        }
-        else
-        {
-            decimal previousAbs = Math.Abs(previous);
-            decimal currentAbs = Math.Abs(net);
-
-            if (currentAbs > previousAbs)
-            {
-                // A position increase is treated as a new entry and gets its own timer.
-                AddLot(Math.Sign(net), currentAbs - previousAbs);
-            }
-            else if (currentAbs < previousAbs)
-            {
-                // ITradingAPI exposes only aggregate position quantity, not which
-                // specific open entry was reduced. FIFO is used only to keep the
-                // displayed active-entry list conservative and deterministic.
-                CloseQuantityFifo(previousAbs - currentAbs);
-            }
-        }
-
+        _positionStateInitialized = true;
         _lastNetQuantity = net;
-    }
-
-    private void AddLot(int direction, decimal quantity)
-    {
-        if (quantity <= 0)
-            return;
-
-        _lots.Add(new TradeLot
-        {
-            Direction = direction,
-            Quantity = quantity,
-            OpenedAtUtc = DateTime.UtcNow
-        });
-    }
-
-    private void CloseQuantityFifo(decimal quantity)
-    {
-        decimal remaining = quantity;
-
-        while (remaining > 0 && _lots.Count > 0)
-        {
-            TradeLot lot = _lots[0];
-
-            if (lot.Quantity <= remaining)
-            {
-                remaining -= lot.Quantity;
-                _lots.RemoveAt(0);
-            }
-            else
-            {
-                lot.Quantity -= remaining;
-                remaining = 0;
-            }
-        }
     }
 
     private string GetStatus(TimeSpan elapsed, out ColorRef color)
