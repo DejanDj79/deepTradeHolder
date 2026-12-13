@@ -100,6 +100,188 @@ public class TradeHoldTimer : Indicator
 
     #endregion
 
+    #region Subgraph palette
+
+    // These series expose the SDK's native color controls in Subgraphs.
+    // They carry no bar values and must not create plotted points or affect scaling.
+    abstract class PaletteSeriesAttribute : ChartSeriesAttribute
+    {
+        protected PaletteSeriesAttribute(string name, ColorRef color) : base(name)
+        {
+            CurrentStyle = SeriesType.Line;
+            AvailableStyle = 0;
+            PrimaryColor = color;
+            OverrideAutoColor = true;
+            CanSetColors = true;
+            CanSetFontSize = false;
+            IncludeOnAutoCenter = false;
+            ShowInProp = true;
+        }
+    }
+
+    class PanelFillSeriesAttribute : PaletteSeriesAttribute
+    {
+        public PanelFillSeriesAttribute() : base("Panel - Background", ColorRef.FromRgb(25, 28, 34)) { }
+    }
+    [PanelFillSeries]
+    public ChartSeriesDefinition PanelFill { get; private set; }
+
+    class PanelBorderSeriesAttribute : PaletteSeriesAttribute
+    {
+        public PanelBorderSeriesAttribute() : base("Panel - Border", ColorRef.FromRgb(85, 92, 104)) { }
+    }
+    [PanelBorderSeries]
+    public ChartSeriesDefinition PanelBorder { get; private set; }
+
+    class PanelDividerSeriesAttribute : PaletteSeriesAttribute
+    {
+        public PanelDividerSeriesAttribute() : base("Panel - Dividers", ColorRef.FromRgb(65, 72, 84)) { }
+    }
+    [PanelDividerSeries]
+    public ChartSeriesDefinition PanelDivider { get; private set; }
+
+    class PanelTitleSeriesAttribute : PaletteSeriesAttribute
+    {
+        public PanelTitleSeriesAttribute() : base("Panel - Title", ColorRef.FromRgb(245, 245, 248)) { }
+    }
+    [PanelTitleSeries]
+    public ChartSeriesDefinition PanelTitle { get; private set; }
+
+    class PanelMutedSeriesAttribute : PaletteSeriesAttribute
+    {
+        public PanelMutedSeriesAttribute() : base("Panel - Column headings / Waiting", ColorRef.FromRgb(175, 178, 188)) { }
+    }
+    [PanelMutedSeries]
+    public ChartSeriesDefinition PanelMuted { get; private set; }
+
+    class PanelFooterSeriesAttribute : PaletteSeriesAttribute
+    {
+        public PanelFooterSeriesAttribute() : base("Panel - Footer", ColorRef.FromRgb(150, 153, 163)) { }
+    }
+    [PanelFooterSeries]
+    public ChartSeriesDefinition PanelFooter { get; private set; }
+
+    class PositionFlatSeriesAttribute : PaletteSeriesAttribute
+    {
+        public PositionFlatSeriesAttribute() : base("Position - FLAT", ColorRef.FromRgb(230, 230, 235)) { }
+    }
+    [PositionFlatSeries]
+    public ChartSeriesDefinition PositionFlat { get; private set; }
+
+    class PositionHoldSeriesAttribute : PaletteSeriesAttribute
+    {
+        public PositionHoldSeriesAttribute() : base("Position - HOLD", IMethodAPI.GetColorRefForTheme(ColorReferenceEnum.Down, ColorTypeEnum.Text)) { }
+    }
+    [PositionHoldSeries]
+    public ChartSeriesDefinition PositionHold { get; private set; }
+
+    class PositionMinSeriesAttribute : PaletteSeriesAttribute
+    {
+        public PositionMinSeriesAttribute() : base("Position - MIN REACHED", ColorRef.Yellow) { }
+    }
+    [PositionMinSeries]
+    public ChartSeriesDefinition PositionMin { get; private set; }
+
+    class PositionSafeSeriesAttribute : PaletteSeriesAttribute
+    {
+        public PositionSafeSeriesAttribute() : base("Position - SAFE", IMethodAPI.GetColorRefForTheme(ColorReferenceEnum.Up, ColorTypeEnum.Text)) { }
+    }
+    [PositionSafeSeries]
+    public ChartSeriesDefinition PositionSafe { get; private set; }
+
+    class NewsBeforeFillSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsBeforeFillSeriesAttribute() : base("News - Before background", ColorRef.FromRgb(125, 25, 35)) { }
+    }
+    [NewsBeforeFillSeries]
+    public ChartSeriesDefinition NewsBeforeFill { get; private set; }
+
+    class NewsReleaseFillSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsReleaseFillSeriesAttribute() : base("News - Release background", ColorRef.FromRgb(165, 29, 45)) { }
+    }
+    [NewsReleaseFillSeries]
+    public ChartSeriesDefinition NewsReleaseFill { get; private set; }
+
+    class NewsActiveBorderSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsActiveBorderSeriesAttribute() : base("News - Before / Release border", ColorRef.FromRgb(190, 65, 75)) { }
+    }
+    [NewsActiveBorderSeries]
+    public ChartSeriesDefinition NewsActiveBorder { get; private set; }
+
+    class NewsActiveTextSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsActiveTextSeriesAttribute() : base("News - Before / Release text", ColorRef.FromRgb(255, 240, 240)) { }
+    }
+    [NewsActiveTextSeries]
+    public ChartSeriesDefinition NewsActiveText { get; private set; }
+
+    class NewsAfterFillSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsAfterFillSeriesAttribute() : base("News - After background", ColorRef.FromRgb(105, 67, 24)) { }
+    }
+    [NewsAfterFillSeries]
+    public ChartSeriesDefinition NewsAfterFill { get; private set; }
+
+    class NewsAfterBorderSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsAfterBorderSeriesAttribute() : base("News - After border", ColorRef.FromRgb(190, 133, 60)) { }
+    }
+    [NewsAfterBorderSeries]
+    public ChartSeriesDefinition NewsAfterBorder { get; private set; }
+
+    class NewsAfterTextSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsAfterTextSeriesAttribute() : base("News - After text", ColorRef.FromRgb(255, 211, 150)) { }
+    }
+    [NewsAfterTextSeries]
+    public ChartSeriesDefinition NewsAfterText { get; private set; }
+
+    class NewsIdleFillSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsIdleFillSeriesAttribute() : base("News - Idle background", ColorRef.FromRgb(36, 42, 50)) { }
+    }
+    [NewsIdleFillSeries]
+    public ChartSeriesDefinition NewsIdleFill { get; private set; }
+
+    class NewsIdleBorderSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsIdleBorderSeriesAttribute() : base("News - Idle border", ColorRef.FromRgb(75, 81, 92)) { }
+    }
+    [NewsIdleBorderSeries]
+    public ChartSeriesDefinition NewsIdleBorder { get; private set; }
+
+    class NewsIdleTextSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsIdleTextSeriesAttribute() : base("News - Idle text", ColorRef.FromRgb(175, 181, 192)) { }
+    }
+    [NewsIdleTextSeries]
+    public ChartSeriesDefinition NewsIdleText { get; private set; }
+
+    class NewsErrorFillSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsErrorFillSeriesAttribute() : base("News - Calendar error background", ColorRef.FromRgb(95, 52, 20)) { }
+    }
+    [NewsErrorFillSeries]
+    public ChartSeriesDefinition NewsErrorFill { get; private set; }
+
+    class NewsErrorBorderSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsErrorBorderSeriesAttribute() : base("News - Calendar error border", ColorRef.FromRgb(165, 104, 46)) { }
+    }
+    [NewsErrorBorderSeries]
+    public ChartSeriesDefinition NewsErrorBorder { get; private set; }
+
+    class NewsErrorTextSeriesAttribute : PaletteSeriesAttribute
+    {
+        public NewsErrorTextSeriesAttribute() : base("News - Calendar error text", ColorRef.FromRgb(255, 240, 220)) { }
+    }
+    [NewsErrorTextSeries]
+    public ChartSeriesDefinition NewsErrorText { get; private set; }
+
+    #endregion
+
     private IAnnotation _newsBackground;
     private IAnnotation _newsBanner;
     private sealed class NewsEvent
@@ -135,7 +317,7 @@ public class TradeHoldTimer : Indicator
     {
         OnEndCall = CallHandler.HistRT;
         OnResizeCall = CallHandler.HistRT;
-        Description = $"v1.4 | Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
+        Description = $"v1.5 | Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
     }
 
     public override void OnLoad()
@@ -144,17 +326,17 @@ public class TradeHoldTimer : Indicator
         // Use the same native absolute-coordinate renderer as DeepLens.
         // Relative rectangle coordinates have not produced reliable fills.
         _panel = CreatePanelShape();
-        _panel.BackColor = ColorRef.FromRgb(25, 28, 34);
-        _panel.LineColor = ColorRef.FromRgb(85, 92, 104);
+        _panel.BackColor = PanelFill.PrimaryColor;
+        _panel.LineColor = PanelBorder.PrimaryColor;
         _panel.LineWidth = 1;
 
         _newsBackground = CreatePanelShape();
         _newsBackground.LineWidth = 1;
-        _newsBackground.LineColor = ColorRef.FromRgb(155, 60, 65);
+        _newsBackground.LineColor = NewsActiveBorder.PrimaryColor;
 
         _headerDivider = CreatePanelShape();
         _statusDivider = CreatePanelShape();
-        _headerDivider.BackColor = _statusDivider.BackColor = ColorRef.FromRgb(65, 72, 84);
+        _headerDivider.BackColor = _statusDivider.BackColor = PanelDivider.PrimaryColor;
         _headerDivider.LineWidth = _statusDivider.LineWidth = 0;
 
         _title = CreateText(true, FontSize + 1);
@@ -220,7 +402,7 @@ public class TradeHoldTimer : Indicator
         label.MinPxForMargin = 0;
         label.Visible = false;
         label.TextAlign = TextAlignment.VLeftHTop;
-        label.ForeColor = ColorRef.FromRgb(230, 230, 235);
+        label.ForeColor = PositionFlat.PrimaryColor;
         label.FontBold = bold;
         label.FontSize = fontSize;
         VAn.AddAnnotation(IndVars.FrontAnnList, label);
@@ -270,7 +452,7 @@ public class TradeHoldTimer : Indicator
         _title.X = textX;
         _title.Y = top + pad * layoutScale;
         _title.FontSize = FontSize + 1;
-        _title.Text = "TRADE HOLD TIMER | v1.4";
+        _title.Text = "TRADE HOLD TIMER | v1.5";
 
         AddBox(_headerDivider, textX, top + (pad + line) * layoutScale,
             right - width * .045, top + (pad + line) * layoutScale + dividerHeight);
@@ -282,7 +464,7 @@ public class TradeHoldTimer : Indicator
             header.Y = top + (2 * pad + line) * layoutScale;
             header.FontSize = FontSize;
             header.Text = headers[j];
-            header.ForeColor = ColorRef.FromRgb(175, 178, 188);
+            header.ForeColor = PanelMuted.PrimaryColor;
             AddLabel(header);
         }
 
@@ -294,7 +476,7 @@ public class TradeHoldTimer : Indicator
         TimeSpan elapsed = _lastNetQuantity == 0 ? TimeSpan.Zero :
             DateTime.UtcNow - _lastEntryUtc;
         if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
-        ColorRef positionColor = ColorRef.FromRgb(230, 230, 235);
+        ColorRef positionColor = PositionFlat.PrimaryColor;
         string positionStatus = _lastNetQuantity == 0 ? "WAITING" : GetStatus(elapsed, out positionColor);
         string[] values = {
             _lastNetQuantity > 0 ? "LONG" : _lastNetQuantity < 0 ? "SHORT" : "FLAT",
@@ -324,7 +506,7 @@ public class TradeHoldTimer : Indicator
         if (_lastNetQuantity == 0)
         {
             _overallStatus.Text = "POSITION: WAITING";
-            _overallStatus.ForeColor = ColorRef.FromRgb(175, 178, 188);
+            _overallStatus.ForeColor = PanelMuted.PrimaryColor;
         }
         else
         {
@@ -333,18 +515,18 @@ public class TradeHoldTimer : Indicator
             if (youngestSeconds < MinimumHoldSeconds)
             {
                 _overallStatus.Text = "POSITION: NOT ALL SAFE";
-                _overallStatus.ForeColor = IMethodAPI.GetColorRefForTheme(ColorReferenceEnum.Down, ColorTypeEnum.Text);
+                _overallStatus.ForeColor = PositionHold.PrimaryColor;
             }
             else if (youngestSeconds < MinimumHoldSeconds + SafetyBufferSeconds)
             {
                 _overallStatus.Text = "POSITION: MIN REACHED";
-                _overallStatus.ForeColor = ColorRef.Yellow;
+                _overallStatus.ForeColor = PositionMin.PrimaryColor;
             }
             else
             {
                 allSafeNow = true;
                 _overallStatus.Text = "POSITION: ALL SAFE";
-                _overallStatus.ForeColor = IMethodAPI.GetColorRefForTheme(ColorReferenceEnum.Up, ColorTypeEnum.Text);
+                _overallStatus.ForeColor = PositionSafe.PrimaryColor;
             }
         }
 
@@ -368,9 +550,9 @@ public class TradeHoldTimer : Indicator
         _footer.FontSize = Math.Max(8, FontSize - 1);
         _footer.Text = $"Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
 
-        _title.ForeColor = ColorRef.FromRgb(245, 245, 248);
-        _columns.ForeColor = ColorRef.FromRgb(175, 178, 188);
-        _footer.ForeColor = ColorRef.FromRgb(150, 153, 163);
+        _title.ForeColor = PanelTitle.PrimaryColor;
+        _columns.ForeColor = PanelMuted.PrimaryColor;
+        _footer.ForeColor = PanelFooter.PrimaryColor;
 
         AddLabel(_title);
         AddLabel(_overallStatus);
@@ -500,14 +682,15 @@ public class TradeHoldTimer : Indicator
         if (!EnableNewsAlerts) return;
 
         _newsBanner.FontSize = Math.Max(11, FontSize + 1);
-        _newsBanner.ForeColor = ColorRef.FromRgb(255, 240, 220);
-        _newsBackground.BackColor = ColorRef.FromRgb(95, 52, 20);
-        _newsBackground.LineColor = ColorRef.FromRgb(165, 104, 46);
+        _newsBanner.ForeColor = NewsErrorText.PrimaryColor;
+        _newsBackground.BackColor = NewsErrorFill.PrimaryColor;
+        _newsBackground.LineColor = NewsErrorBorder.PrimaryColor;
 
         if (PreviewNewsLayout)
         {
-            _newsBackground.BackColor = ColorRef.FromRgb(125, 25, 35);
-            _newsBackground.LineColor = ColorRef.FromRgb(190, 65, 75);
+            _newsBackground.BackColor = NewsBeforeFill.PrimaryColor;
+            _newsBackground.LineColor = NewsActiveBorder.PrimaryColor;
+            _newsBanner.ForeColor = NewsActiveText.PrimaryColor;
             _newsBanner.Text = "TEST 14:30 USD Non-Farm Payrolls 09:42";
             _newsBanner.Visible = true;
             return;
@@ -548,9 +731,9 @@ public class TradeHoldTimer : Indicator
             else
             {
                 _newsBanner.Text = isRt ? "NEWS | No active warning" : "NEWS | Waiting for live updates";
-                _newsBackground.BackColor = ColorRef.FromRgb(36, 42, 50);
-                _newsBackground.LineColor = ColorRef.FromRgb(75, 81, 92);
-                _newsBanner.ForeColor = ColorRef.FromRgb(175, 181, 192);
+                _newsBackground.BackColor = NewsIdleFill.PrimaryColor;
+                _newsBackground.LineColor = NewsIdleBorder.PrimaryColor;
+                _newsBanner.ForeColor = NewsIdleText.PrimaryColor;
                 _newsBanner.Visible = true;
             }
             return;
@@ -565,12 +748,12 @@ public class TradeHoldTimer : Indicator
         long seconds = first.ReleaseUtc - now;
         bool releaseNow = seconds <= 0 && seconds > -5;
         bool postNews = seconds < 0 && !releaseNow;
-        _newsBackground.BackColor = releaseNow ? ColorRef.FromRgb(165, 29, 45) :
-            postNews ? ColorRef.FromRgb(105, 67, 24) : ColorRef.FromRgb(125, 25, 35);
-        _newsBackground.LineColor = postNews ? ColorRef.FromRgb(190, 133, 60) :
-            ColorRef.FromRgb(190, 65, 75);
-        _newsBanner.ForeColor = postNews ? ColorRef.FromRgb(255, 211, 150) :
-            ColorRef.FromRgb(255, 240, 240);
+        _newsBackground.BackColor = releaseNow ? NewsReleaseFill.PrimaryColor :
+            postNews ? NewsAfterFill.PrimaryColor : NewsBeforeFill.PrimaryColor;
+        _newsBackground.LineColor = postNews ? NewsAfterBorder.PrimaryColor :
+            NewsActiveBorder.PrimaryColor;
+        _newsBanner.ForeColor = postNews ? NewsAfterText.PrimaryColor :
+            NewsActiveText.PrimaryColor;
         string text = "";
         for (int i = 0; i < Math.Min(3, upcoming.Count); i++)
         {
@@ -613,17 +796,17 @@ public class TradeHoldTimer : Indicator
 
         if (seconds < MinimumHoldSeconds)
         {
-            color = IMethodAPI.GetColorRefForTheme(ColorReferenceEnum.Down, ColorTypeEnum.Text);
+            color = PositionHold.PrimaryColor;
             return "HOLD";
         }
 
         if (seconds < MinimumHoldSeconds + SafetyBufferSeconds)
         {
-            color = ColorRef.Yellow;
+            color = PositionMin.PrimaryColor;
             return "MIN REACHED";
         }
 
-        color = IMethodAPI.GetColorRefForTheme(ColorReferenceEnum.Up, ColorTypeEnum.Text);
+        color = PositionSafe.PrimaryColor;
         return "SAFE";
     }
 
