@@ -21,6 +21,9 @@
     <DeepchartIndicatorsDir Condition="'$(DeepchartIndicatorsDir)' == '' and '$(OneDrive)' != '' and Exists('$(OneDrive)\Documents')">$(OneDrive)\Documents\Deepchart\Indicators\</DeepchartIndicatorsDir>
     <DeepchartIndicatorsDir Condition="'$(DeepchartIndicatorsDir)' == ''">$(UserProfile)\Documents\Deepchart\Indicators\</DeepchartIndicatorsDir>
     <OutputPath Condition="'$(OutputPath)' == ''">$(DeepchartIndicatorsDir)</OutputPath>
+    <!-- The sync script uses the same Documents/OneDrive selection. Embed the
+         default path at build time: no filesystem or environment calls in the indicator. -->
+    <NewsCalendarFile Condition="'$(NewsCalendarFile)' == ''">$([System.IO.Path]::GetFullPath('$(DeepchartIndicatorsDir)..\tradehold-news.txt'))</NewsCalendarFile>
   </PropertyGroup>
 
   <ItemGroup>
@@ -37,6 +40,16 @@
       <Private>false</Private>
     </Reference>
   </ItemGroup>
+
+  <Target Name="GenerateNewsCalendarDefaults" BeforeTargets="CoreCompile">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)NewsCalendarDefaults.g.cs"
+      Lines="namespace DeepTradeHolder { internal static class NewsCalendarDefaults { internal const string Path = @&quot;$(NewsCalendarFile)&quot;%3B } }"
+      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)NewsCalendarDefaults.g.cs" />
+    </ItemGroup>
+  </Target>
 
   <Target Name="CheckDeepchartSettings" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition="!Exists('$(DeepchartLibDir)VolSysAPI.dll') Or !Exists('$(DeepchartLibDir)VolumetricaCore.dll')"
