@@ -5,7 +5,8 @@ param(
     [ValidatePattern('^(USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY)(,(USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY))*$')]
     [string]$Currencies = 'USD',
     [ValidateRange(0, 1440)]
-    [int]$DeferMinutes = 0
+    [int]$DeferMinutes = 0,
+    [switch]$OncePerDay
 )
 $ErrorActionPreference = 'Stop'
 if (-not $OutputPath) {
@@ -52,8 +53,38 @@ try {
         Write-Host "Calendar request deferred until $([DateTimeOffset]::FromUnixTimeSeconds($nextAllowed).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss zzz')). No request sent."
         return
     }
+    # Scheduled runs at noon and logon share the same daily snapshot.
+    # Do not make another HTTP request if today's calendar is already present
+    # and covers the current warning horizon. Explicit manual refreshes still
+    # respect the provider's request gate.
+    if ($OncePerDay -and [IO.File]::Exists($OutputPath)) {
+        try {
+            $header = (Get-Content -LiteralPath $OutputPath -TotalCount 1) -split '\|'
+            if ($header.Count -eq 6 -and $header[0] -eq 'DTHNEWS2' -and $header[5] -eq $Currencies) {
+                $fetched = [long]$header[1]
+                $generated = [long]$header[2]
+                $coverageFrom = [long]$header[3]
+                $coverageTo = [long]$header[4]
+                $fetchedLocal = [DateTimeOffset]::FromUnixTimeSeconds($fetched).ToLocalTime()
+                if ($fetched -gt 0 -and $fetched -le $requestTime + 120 -and
+                    $generated -gt 0 -and $generated -le $fetched + 120 -and
+                    $requestTime - $generated -le 93600 -and
+                    $fetchedLocal.Date -eq (Get-Date).Date -and
+                    $coverageFrom -gt 0 -and $coverageFrom -le $requestTime -and
+                    $coverageTo -ge $requestTime + 3600) {
+                    Write-Host "Calendar already refreshed today at $($fetchedLocal.ToString('HH:mm:ss')). No request sent."
+                    return
+                }
+            }
+        } catch {
+            # A malformed or unreadable cache must not suppress a refresh.
+            Write-Warning "Could not validate the existing daily snapshot: $($_.Exception.Message)"
+        }
+    }
     if ($requestTime -lt $nextAllowed) {
-        Write-Host "Calendar request deferred until $([DateTimeOffset]::FromUnixTimeSeconds($nextAllowed).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss zzz')). No request sent."
+        $message = "Calendar request deferred until $([DateTimeOffset]::FromUnixTimeSeconds($nextAllowed).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss zzz')). No request sent."
+        if ($OncePerDay) { throw $message }
+        Write-Host $message
         return
     }
     # Set the gate before any network activity, even if parsing or download fails.
