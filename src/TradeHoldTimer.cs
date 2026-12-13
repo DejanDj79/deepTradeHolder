@@ -70,7 +70,7 @@ public class TradeHoldTimer : Indicator
 
     [Category("Layout")]
     [DisplayName("Panel position")]
-    [Description("Corner of the chart where the timer panel is anchored.")]
+    [Description("Chart corner for the entire Trade Hold Timer panel, including news alerts.")]
     [VolCustom(CategoryIndex = 2, PropertyIndex = 1)]
     public TradeHoldPanelPosition PanelPosition { get; set; } = TradeHoldPanelPosition.TopRight;
 
@@ -96,6 +96,7 @@ public class TradeHoldTimer : Indicator
 
     #endregion
 
+    private IAnnotation _newsBackground;
     private IAnnotation _newsBanner;
     private sealed class NewsEvent
     {
@@ -145,6 +146,15 @@ public class TradeHoldTimer : Indicator
         _panel.BackColor = ColorRef.FromRgb(25, 27, 31).WithOpacity(88);
         VAn.AddAnnotation(IndVars.FrontAnnList, _panel);
 
+        // Register the news background before the foreground labels.
+        _newsBackground = VAn.CreateAnnotation(AnnotationType.Rectangle);
+        _newsBackground.CoordinateXType = CoordinateTypeEnum.Relative;
+        _newsBackground.CoordinateYType = CoordinateTypeEnum.Relative;
+        _newsBackground.LineWidth = 1;
+        _newsBackground.LineColor = ColorRef.FromRgb(155, 60, 65);
+        _newsBackground.Visible = false;
+        VAn.AddAnnotation(IndVars.FrontAnnList, _newsBackground);
+
         _title = CreateText(true, FontSize + 1);
         _columns = CreateText(true, FontSize);
 
@@ -155,6 +165,7 @@ public class TradeHoldTimer : Indicator
         _overallStatus = CreateText(true, FontSize);
         _footer = CreateText(false, Math.Max(8, FontSize - 1));
         _newsBanner = CreateText(true, Math.Max(11, FontSize + 1));
+        _newsBanner.BackColor = ColorRef.FromRgb(0, 0, 0).WithOpacity(0);
         _newsBanner.Visible = false;
         _newsEvents.Clear();
         _newsFileValid = false;
@@ -187,7 +198,17 @@ public class TradeHoldTimer : Indicator
         if (_panel == null)
             return;
 
-        GetPanelBounds(out double left, out double top, out double right, out double bottom);
+        // Read the news state first so the whole panel can be anchored and sized
+        // as one unit. No network requests are made by this callback.
+        UpdateNewsBanner(isRt);
+        int newsLines = _newsBanner.Visible ? _newsBanner.Text.Split('\n').Length : 0;
+        double newsHeight = newsLines == 0 ? 0 : .024 + newsLines * .034;
+        double requestedHeight = .19 + _rows.Count * .034 + newsHeight;
+        // Keep even a 15-row panel with several simultaneous releases within
+        // the vertical chart bounds. Normal configurations keep their old spacing.
+        double layoutScale = Math.Min(1.0, .95 / requestedHeight);
+        double panelHeight = requestedHeight * layoutScale;
+        GetPanelBounds(panelHeight, out double left, out double top, out double right, out double bottom);
 
         _panel.X = left;
         _panel.X2 = right;
@@ -198,12 +219,12 @@ public class TradeHoldTimer : Indicator
         double textX = left + width * 0.045;
 
         _title.X = textX;
-        _title.Y = top + 0.018;
+        _title.Y = top + 0.018 * layoutScale;
         _title.FontSize = FontSize + 1;
         _title.Text = "TRADE HOLD TIMER";
 
         _columns.X = textX;
-        _columns.Y = top + 0.058;
+        _columns.Y = top + 0.058 * layoutScale;
         _columns.FontSize = FontSize;
         _columns.Text = "SIDE     QTY     ELAPSED     STATUS";
 
@@ -212,8 +233,8 @@ public class TradeHoldTimer : Indicator
         if (isRt)
             UpdateTradeLots(net);
 
-        double rowStartY = top + 0.095;
-        double rowSpacing = 0.034;
+        double rowStartY = top + 0.095 * layoutScale;
+        double rowSpacing = 0.034 * layoutScale;
 
         int firstLot = Math.Max(0, _lots.Count - _rows.Count);
         for (int i = 0; i < _rows.Count; i++)
@@ -248,7 +269,7 @@ public class TradeHoldTimer : Indicator
         }
 
         _overallStatus.X = textX;
-        _overallStatus.Y = rowStartY + _rows.Count * rowSpacing + 0.006;
+        _overallStatus.Y = rowStartY + _rows.Count * rowSpacing + 0.006 * layoutScale;
         _overallStatus.FontSize = FontSize;
 
         bool allSafeNow = false;
@@ -301,7 +322,7 @@ public class TradeHoldTimer : Indicator
         }
 
         _footer.X = textX;
-        _footer.Y = _overallStatus.Y + 0.032;
+        _footer.Y = _overallStatus.Y + 0.032 * layoutScale;
         _footer.FontSize = Math.Max(8, FontSize - 1);
         _footer.Text = $"Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
 
@@ -309,9 +330,17 @@ public class TradeHoldTimer : Indicator
         _columns.ForeColor = ColorRef.FromRgb(175, 178, 188);
         _footer.ForeColor = ColorRef.FromRgb(150, 153, 163);
 
-        // Never fetch over the network from a chart calculation. The independent
-        // sync script updates a tiny local file, which is read at most every 10s.
-        UpdateNewsBanner(isRt);
+        _newsBackground.Visible = _newsBanner.Visible;
+        if (_newsBanner.Visible)
+        {
+            double newsTop = _footer.Y + .04 * layoutScale;
+            _newsBackground.X = left + width * .025;
+            _newsBackground.X2 = right - width * .025;
+            _newsBackground.Y = newsTop;
+            _newsBackground.Y2 = bottom - .012 * layoutScale;
+            _newsBanner.X = textX;
+            _newsBanner.Y = newsTop + .009 * layoutScale;
+        }
     }
 
     private void ReadNewsCalendar(long now)
@@ -365,11 +394,10 @@ public class TradeHoldTimer : Indicator
         _newsBanner.Visible = false;
         if (!EnableNewsAlerts || !isRt || VAn.IsReplayData) return;
 
-        _newsBanner.X = .30;
-        _newsBanner.Y = .025;
         _newsBanner.FontSize = Math.Max(11, FontSize + 1);
         _newsBanner.ForeColor = ColorRef.FromRgb(255, 240, 220);
-        _newsBanner.BackColor = ColorRef.FromRgb(95, 52, 20);
+        _newsBackground.BackColor = ColorRef.FromRgb(95, 52, 20);
+        _newsBackground.LineColor = ColorRef.FromRgb(165, 104, 46);
 
         if (string.IsNullOrWhiteSpace(NewsCalendarPath))
         {
@@ -406,13 +434,15 @@ public class TradeHoldTimer : Indicator
         }
         var first = upcoming[0];
         long seconds = first.ReleaseUtc - now;
-        _newsBanner.BackColor = ColorRef.FromRgb(125, 25, 35);
+        _newsBackground.BackColor = ColorRef.FromRgb(125, 25, 35);
+        _newsBackground.LineColor = ColorRef.FromRgb(190, 65, 75);
         _newsBanner.ForeColor = ColorRef.FromRgb(255, 240, 240);
         string text = $"HIGH IMPACT NEWS | {seconds / 60:00}:{seconds % 60:00}";
         for (int i = 0; i < Math.Min(3, upcoming.Count); i++)
         {
             var news = upcoming[i];
-            string title = news.Title.Length > 48 ? news.Title.Substring(0, 45) + "..." : news.Title;
+            // Keep long release titles compact within the shared panel.
+            string title = news.Title.Length > 30 ? news.Title.Substring(0, 27) + "..." : news.Title;
             string time = UnixEpochUtc.AddSeconds(news.ReleaseUtc).ToLocalTime().ToString("HH:mm");
             text += $"\n{time} {news.Currency} | {title}" +
                 (news.Status == "tentative" ? " [TENTATIVE]" : "");
@@ -542,13 +572,12 @@ public class TradeHoldTimer : Indicator
         return $"{minutes:00}:{elapsed.Seconds:00}.{elapsed.Milliseconds / 100}";
     }
 
-    private void GetPanelBounds(out double left, out double top, out double right, out double bottom)
+    private void GetPanelBounds(double panelHeight, out double left, out double top, out double right, out double bottom)
     {
         const double leftMarginX = -0.007;
         const double rightShiftX = 0.187;
         const double marginY = 0.025;
         const double panelWidth = 0.30;
-        double panelHeight = 0.19 + VisibleRows * 0.034;
 
         switch (PanelPosition)
         {
