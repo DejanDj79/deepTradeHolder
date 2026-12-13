@@ -94,6 +94,12 @@ public class TradeHoldTimer : Indicator
     [VolCustom(CategoryIndex = 3, PropertyIndex = 2)]
     public string NewsCalendarPath { get; set; } = "";
 
+    [Category("News alerts")]
+    [DisplayName("Warning minutes after release")]
+    [Description("Keep the warning visible after the scheduled release time. Zero disables the post-news interval.")]
+    [VolCustom(CategoryIndex = 3, PropertyIndex = 3, MinValue = 0, MaxValue = 60, IncrementValue = 1)]
+    public int NewsPostWarningMinutes { get; set; } = 5;
+
     #endregion
 
     private IAnnotation _newsBackground;
@@ -373,6 +379,16 @@ public class TradeHoldTimer : Indicator
                 events.Add(new NewsEvent { ReleaseUtc = release, Currency = parts[1],
                     Status = parts[2], Title = parts[3] });
             }
+            // A provider may remove a release as soon as its scheduled time passes.
+            // Retain recently observed events for the post-news interval unless
+            // the new snapshot contains that same title/currency at another time.
+            long postWindow = Math.Clamp(NewsPostWarningMinutes, 0, 60) * 60L;
+            foreach (var previous in _newsEvents)
+            {
+                if (previous.ReleaseUtc > now || now - previous.ReleaseUtc >= postWindow) continue;
+                if (events.Any(e => e.Currency == previous.Currency && e.Title == previous.Title)) continue;
+                events.Add(previous);
+            }
             events.Sort((a,b) => a.ReleaseUtc.CompareTo(b.ReleaseUtc));
             _newsEvents.Clear();
             _newsEvents.AddRange(events);
@@ -410,6 +426,7 @@ public class TradeHoldTimer : Indicator
             ReadNewsCalendar(now);
 
         long window = Math.Clamp(NewsWarningMinutes, 1, 60) * 60L;
+        long postWindow = Math.Clamp(NewsPostWarningMinutes, 0, 60) * 60L;
         bool fresh = _newsFileValid && _newsFetchedUtc <= now + 120 &&
             now - _newsFetchedUtc <= 2700 && now - _newsGeneratedUtc <= 5400 &&
             _newsFromUtc <= now && _newsToUtc >= now + window;
@@ -419,7 +436,8 @@ public class TradeHoldTimer : Indicator
             foreach (var news in _newsEvents)
             {
                 long remaining = news.ReleaseUtc - now;
-                if (remaining >= 0 && remaining <= window)
+                if ((remaining >= 0 && remaining <= window) ||
+                    (remaining < 0 && -remaining < postWindow))
                     upcoming.Add(news);
             }
         }
@@ -432,24 +450,41 @@ public class TradeHoldTimer : Indicator
             }
             return;
         }
+        // Prioritize the release moment, then upcoming events, then post-news
+        // warnings. Recent post-news events sort by the latest expiry first.
+        upcoming = upcoming.OrderBy(e =>
+            e.ReleaseUtc <= now && now - e.ReleaseUtc < 5 ? 0 :
+            e.ReleaseUtc > now ? 1 : 2)
+            .ThenBy(e => e.ReleaseUtc > now ? e.ReleaseUtc : -e.ReleaseUtc).ToList();
         var first = upcoming[0];
         long seconds = first.ReleaseUtc - now;
-        _newsBackground.BackColor = ColorRef.FromRgb(125, 25, 35);
-        _newsBackground.LineColor = ColorRef.FromRgb(190, 65, 75);
-        _newsBanner.ForeColor = ColorRef.FromRgb(255, 240, 240);
-        string text = $"HIGH IMPACT NEWS | {seconds / 60:00}:{seconds % 60:00}";
+        bool releaseNow = seconds <= 0 && seconds > -5;
+        bool postNews = seconds < 0 && !releaseNow;
+        long countdown = postNews ? Math.Max(0, postWindow + seconds) : Math.Max(0, seconds);
+        string phase = releaseNow ? "NEWS RELEASE TIME" :
+            postNews ? "POST-NEWS WARNING" : "HIGH IMPACT NEWS";
+        _newsBackground.BackColor = releaseNow ? ColorRef.FromRgb(165, 29, 45) :
+            postNews ? ColorRef.FromRgb(105, 67, 24) : ColorRef.FromRgb(125, 25, 35);
+        _newsBackground.LineColor = postNews ? ColorRef.FromRgb(190, 133, 60) :
+            ColorRef.FromRgb(190, 65, 75);
+        _newsBanner.ForeColor = postNews ? ColorRef.FromRgb(255, 211, 150) :
+            ColorRef.FromRgb(255, 240, 240);
+        string text = $"{phase} | {countdown / 60:00}:{countdown % 60:00}";
         for (int i = 0; i < Math.Min(3, upcoming.Count); i++)
         {
             var news = upcoming[i];
             // Keep long release titles compact within the shared panel.
             string title = news.Title.Length > 30 ? news.Title.Substring(0, 27) + "..." : news.Title;
             string time = UnixEpochUtc.AddSeconds(news.ReleaseUtc).ToLocalTime().ToString("HH:mm");
+            // Indicate other phases when release windows overlap.
+            string marker = news.ReleaseUtc > now ? " [UPCOMING]" :
+                now - news.ReleaseUtc < 5 ? " [DUE]" : " [POST]";
             text += $"\n{time} {news.Currency} | {title}" +
-                (news.Status == "tentative" ? " [TENTATIVE]" : "");
+                (news.Status == "tentative" ? " [TENTATIVE]" : "") +
+                (upcoming.Count > 1 ? marker : "");
         }
         if (upcoming.Count > 3) text += $"\n+{upcoming.Count - 3} more";
         if (!fresh || _newsReadError.Length != 0) text += "\nWARNING: calendar not verified / stale";
-        text += "\nCalendar: ShowMyTrades";
         _newsBanner.Text = text;
         _newsBanner.Visible = true;
     }
