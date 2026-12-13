@@ -79,7 +79,36 @@ public class TradeHoldTimer : Indicator
     [VolCustom(CategoryIndex = 2, PropertyIndex = 2, MinValue = 8, MaxValue = 24, IncrementValue = 1)]
     public int FontSize { get; set; } = 11;
 
+    [Category("News alerts")]
+    [DisplayName("Enable high impact news")]
+    [VolCustom(CategoryIndex = 3, PropertyIndex = 0)]
+    public bool EnableNewsAlerts { get; set; } = true;
+
+    [Category("News alerts")]
+    [DisplayName("Warning minutes before release")]
+    [VolCustom(CategoryIndex = 3, PropertyIndex = 1, MinValue = 1, MaxValue = 60, IncrementValue = 1)]
+    public int NewsWarningMinutes { get; set; } = 10;
+
+    [Category("News alerts")]
+    [DisplayName("Calendar file (absolute path)")]
+    [VolCustom(CategoryIndex = 3, PropertyIndex = 2)]
+    public string NewsCalendarPath { get; set; } = "";
+
     #endregion
+
+    private IAnnotation _newsBanner;
+    private sealed class NewsEvent
+    {
+        public long ReleaseUtc;
+        public string Currency;
+        public string Status;
+        public string Title;
+    }
+    private readonly List<NewsEvent> _newsEvents = new List<NewsEvent>();
+    private static readonly DateTime UnixEpochUtc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private long _newsFetchedUtc, _newsGeneratedUtc, _newsFromUtc, _newsToUtc, _nextNewsReadUtc;
+    private bool _newsFileValid;
+    private string _newsReadError = "";
 
     private IAnnotation _panel;
     private IAnnotation _title;
@@ -125,6 +154,12 @@ public class TradeHoldTimer : Indicator
 
         _overallStatus = CreateText(true, FontSize);
         _footer = CreateText(false, Math.Max(8, FontSize - 1));
+        _newsBanner = CreateText(true, Math.Max(11, FontSize + 1));
+        _newsBanner.Visible = false;
+        _newsEvents.Clear();
+        _newsFileValid = false;
+        _nextNewsReadUtc = 0;
+        _newsReadError = "";
 
         _lots.Clear();
         _lastNetQuantity = 0;
@@ -273,6 +308,120 @@ public class TradeHoldTimer : Indicator
         _title.ForeColor = ColorRef.FromRgb(245, 245, 248);
         _columns.ForeColor = ColorRef.FromRgb(175, 178, 188);
         _footer.ForeColor = ColorRef.FromRgb(150, 153, 163);
+
+        // Never fetch over the network from a chart calculation. The independent
+        // sync script updates a tiny local file, which is read at most every 10s.
+        UpdateNewsBanner(isRt);
+    }
+
+    private void ReadNewsCalendar(long now)
+    {
+        _nextNewsReadUtc = now + 10;
+        try
+        {
+            var lines = VAn.FileReadAllLines(NewsCalendarPath);
+            if (lines == null || lines.Length == 0 || lines.Length > 1001)
+                throw new FormatException("Empty or invalid calendar file.");
+            var header = lines[0].Split('|');
+            if (header.Length != 6 || header[0] != "DTHNEWS1" ||
+                !long.TryParse(header[1], out long fetched) ||
+                !long.TryParse(header[2], out long generated) ||
+                !long.TryParse(header[3], out long from) ||
+                !long.TryParse(header[4], out long to) ||
+                fetched <= 0 || generated <= 0 || from <= 0 || to <= from ||
+                generated > fetched + 120 || string.IsNullOrWhiteSpace(header[5]))
+                throw new FormatException("Invalid calendar header.");
+            var events = new List<NewsEvent>();
+            for (int i = 1; i < lines.Length; i++)
+            {
+                if (string.IsNullOrWhiteSpace(lines[i])) continue;
+                var parts = lines[i].Split('|');
+                if (parts.Length != 4 || !long.TryParse(parts[0], out long release) ||
+                    release < from || release > to || parts[1].Length != 3 ||
+                    (parts[2] != "scheduled" && parts[2] != "moved" && parts[2] != "tentative") ||
+                    string.IsNullOrWhiteSpace(parts[3]) || parts[3].Length > 160)
+                    throw new FormatException("Invalid calendar event.");
+                events.Add(new NewsEvent { ReleaseUtc = release, Currency = parts[1],
+                    Status = parts[2], Title = parts[3] });
+            }
+            events.Sort((a,b) => a.ReleaseUtc.CompareTo(b.ReleaseUtc));
+            _newsEvents.Clear();
+            _newsEvents.AddRange(events);
+            _newsFetchedUtc = fetched; _newsGeneratedUtc = generated;
+            _newsFromUtc = from; _newsToUtc = to;
+            _newsFileValid = true;
+            _newsReadError = "";
+        }
+        catch (Exception)
+        {
+            // Retain the last good in-memory snapshot, but surface the read failure.
+            _newsReadError = "Calendar file unavailable";
+        }
+    }
+
+    private void UpdateNewsBanner(bool isRt)
+    {
+        if (_newsBanner == null) return;
+        _newsBanner.Visible = false;
+        if (!EnableNewsAlerts || !isRt || VAn.IsReplayData) return;
+
+        _newsBanner.X = .30;
+        _newsBanner.Y = .025;
+        _newsBanner.FontSize = Math.Max(11, FontSize + 1);
+        _newsBanner.ForeColor = ColorRef.FromRgb(255, 240, 220);
+        _newsBanner.BackColor = ColorRef.FromRgb(95, 52, 20);
+
+        if (string.IsNullOrWhiteSpace(NewsCalendarPath))
+        {
+            _newsBanner.Text = "NEWS | Calendar file not configured";
+            _newsBanner.Visible = true;
+            return;
+        }
+        long now = (long)(DateTime.UtcNow - UnixEpochUtc).TotalSeconds;
+        if (now >= _nextNewsReadUtc || now < _nextNewsReadUtc - 10)
+            ReadNewsCalendar(now);
+
+        long window = Math.Clamp(NewsWarningMinutes, 1, 60) * 60L;
+        bool fresh = _newsFileValid && _newsFetchedUtc <= now + 120 &&
+            now - _newsFetchedUtc <= 2700 && now - _newsGeneratedUtc <= 5400 &&
+            _newsFromUtc <= now && _newsToUtc >= now + window;
+        var upcoming = new List<NewsEvent>();
+        if (_newsFileValid)
+        {
+            foreach (var news in _newsEvents)
+            {
+                long remaining = news.ReleaseUtc - now;
+                if (remaining >= 0 && remaining <= window)
+                    upcoming.Add(news);
+            }
+        }
+        if (upcoming.Count == 0)
+        {
+            if (!fresh || _newsReadError.Length != 0)
+            {
+                _newsBanner.Text = "NEWS | " + (_newsReadError.Length != 0 ? _newsReadError : "Calendar stale / incomplete");
+                _newsBanner.Visible = true;
+            }
+            return;
+        }
+        var first = upcoming[0];
+        long seconds = first.ReleaseUtc - now;
+        _newsBanner.BackColor = ColorRef.FromRgb(125, 25, 35);
+        _newsBanner.ForeColor = ColorRef.FromRgb(255, 240, 240);
+        string text = $"HIGH IMPACT NEWS | {seconds / 60:00}:{seconds % 60:00}";
+        for (int i = 0; i < Math.Min(3, upcoming.Count); i++)
+        {
+            var news = upcoming[i];
+            string title = news.Title.Length > 48 ? news.Title.Substring(0, 45) + "..." : news.Title;
+            string time = UnixEpochUtc.AddSeconds(news.ReleaseUtc).ToLocalTime().ToString("HH:mm");
+            text += $"\n{time} {news.Currency} | {title}" +
+                (news.Status == "tentative" ? " [TENTATIVE]" : "");
+        }
+        if (upcoming.Count > 3) text += $"\n+{upcoming.Count - 3} more";
+        if (!fresh || _newsReadError.Length != 0) text += "\nWARNING: calendar not verified / stale";
+        text += "\nCalendar: ShowMyTrades";
+        _newsBanner.Text = text;
+        _newsBanner.Visible = true;
     }
 
     private void UpdateTradeLots(decimal net)
