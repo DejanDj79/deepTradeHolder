@@ -249,6 +249,8 @@ public class TradeHoldTimer : Indicator
     private decimal _lastNetQuantity;
     private bool _positionStateInitialized;
     private bool _allSafeAlerted;
+    private bool _hasDisplayState;
+    private bool _displayNews;
 
     public override void OnSet(bool setDefault, bool themeOverride)
     {
@@ -262,6 +264,8 @@ public class TradeHoldTimer : Indicator
     public override void OnLoad()
     {
         _layout.Clear();
+        _hasDisplayState = false;
+        _displayNews = false;
         // Use the same native absolute-coordinate renderer as DeepLens.
         // Relative rectangle coordinates have not produced reliable fills.
         _panel = CreatePanelShape();
@@ -355,64 +359,8 @@ public class TradeHoldTimer : Indicator
         decimal net = TradingApi.PositionNetQuantity;
         if (isRt) UpdateTradeLots(net);
 
-        // Size to the displayed rows rather than the configured row capacity.
-        // Measure the chart to avoid large gaps on tall charts.
         UpdateNewsBanner(isRt);
-        const int shownRows = 1;
-        int newsLines = _newsBanner.Visible ? _newsBanner.Text.Split('\n').Length : 0;
-        double pixelHeight = 650, pixelWidth = 1000;
-        try
-        {
-            var measures = VAn.GetChartAreaMeasures(ChartAreaRef.Main);
-            if (measures.PixelHeight > 0) pixelHeight = measures.PixelHeight;
-            if (measures.PixelWidth > 0) pixelWidth = measures.PixelWidth;
-        }
-        catch (Exception) { /* Fall back to conservative dimensions. */ }
-        double linePixels = Math.Max(18, FontSize * 1.8);
-        double line = linePixels / pixelHeight;
-        double pad = 8 / pixelHeight;
-        double newsLine = Math.Max(19, (FontSize + 1) * 1.8) / pixelHeight;
-        double compactGap = 3 / pixelHeight;
-        double newsPad = 4 / pixelHeight;
-        double footerLine = Math.Max(13, (FontSize - 1) * 1.6) / pixelHeight;
-        double newsHeight = newsLines == 0 ? 0 : compactGap + 2 * newsPad + newsLines * newsLine;
-        // Title, column headings, one position row, compact footer, news.
-        // The removed overall status is already represented by STATUS.
-        double requestedHeight = 3 * pad + (2 + shownRows) * line + compactGap + footerLine + newsHeight;
-        double layoutScale = Math.Min(1.0, .95 / requestedHeight);
-        double panelHeight = requestedHeight * layoutScale;
-        double desiredWidth = Math.Max(360, FontSize * 36) / pixelWidth;
-        GetPanelBounds(panelHeight, Math.Clamp(desiredWidth, .20, .96), out double left, out double top, out double right, out double bottom);
-
-        _layout.Clear();
-        AddBox(_panel, left, top, right, bottom);
-
-        double width = right - left;
-        double textX = left + width * 0.045;
-        double[] columnX = { textX, left + width * .24, left + width * .39, left + width * .69 };
-        double dividerHeight = 1.0 / pixelHeight;
-
-        _title.X = textX;
-        _title.Y = top + pad * layoutScale;
-        _title.FontSize = FontSize + 1;
-        _title.Text = "TRADE HOLD TIMER | v1.7";
-
-        AddBox(_headerDivider, textX, top + (pad + line) * layoutScale,
-            right - width * .045, top + (pad + line) * layoutScale + dividerHeight);
-        string[] headers = { "SIDE", "QTY", "ELAPSED", "STATUS" };
-        for (int j = 0; j < 4; j++)
-        {
-            var header = _columnLabels[j];
-            header.X = columnX[j];
-            header.Y = top + (2 * pad + line) * layoutScale;
-            header.FontSize = FontSize;
-            header.Text = headers[j];
-            header.ForeColor = PanelMutedColor;
-            AddLabel(header);
-        }
-
-        double rowStartY = top + (2 * pad + 2 * line) * layoutScale;
-        double rowSpacing = line * layoutScale;
+        _displayNews = _newsBanner.Visible;
 
         // One net position, one timer: reset on entry, reversal or scale-in.
         // A reduction cannot prove which lot was closed, so retain the timer.
@@ -429,17 +377,10 @@ public class TradeHoldTimer : Indicator
         var cells = _rowCells[0];
         for (int j = 0; j < 4; j++)
         {
-            var cell = cells[j];
-            cell.X = columnX[j];
-            cell.Y = rowStartY;
-            cell.FontSize = FontSize;
-            cell.ForeColor = positionColor;
-            cell.Text = values[j];
-            AddLabel(cell);
+            cells[j].Text = values[j];
+            cells[j].ForeColor = positionColor;
         }
 
-        double statusDividerY = rowStartY + shownRows * rowSpacing;
-        AddBox(_statusDivider, textX, statusDividerY, right - width * .045, statusDividerY + dividerHeight);
         // Keep the same audible alert without rendering a duplicate status row.
         bool allSafeNow = _lastNetQuantity != 0 &&
             elapsed.TotalSeconds >= MinimumHoldSeconds + SafetyBufferSeconds;
@@ -459,6 +400,105 @@ public class TradeHoldTimer : Indicator
             _allSafeAlerted = false;
         }
 
+        _hasDisplayState = true;
+        RefreshLayout();
+    }
+
+    // Never cache an estimated chart size during startup. Until the desktop
+    // reports valid dimensions, defer drawing rather than stretching the panel.
+    private void RefreshLayout()
+    {
+        if (!_hasDisplayState || _panel == null) return;
+        double pixelWidth, pixelHeight;
+        try
+        {
+            var measures = VAn.GetChartAreaMeasures(ChartAreaRef.Main);
+            pixelWidth = measures.PixelWidth;
+            pixelHeight = measures.PixelHeight;
+        }
+        catch (Exception)
+        {
+            HidePanel();
+            return;
+        }
+        if (!double.IsFinite(pixelWidth) || !double.IsFinite(pixelHeight) ||
+            pixelWidth <= 0 || pixelHeight <= 0)
+        {
+            HidePanel();
+            return;
+        }
+        BuildLayout(pixelWidth, pixelHeight);
+    }
+
+    private void HidePanel()
+    {
+        foreach (var item in _layout) item.Shape.Visible = false;
+        _newsBanner.Visible = false;
+        _newsBackground.Visible = false;
+    }
+
+    private void BuildLayout(double pixelWidth, double pixelHeight)
+    {
+        const int shownRows = 1;
+        int newsLines = _displayNews ? _newsBanner.Text.Split('\n').Length : 0;
+        double linePixels = Math.Max(18, FontSize * 1.8);
+        double line = linePixels / pixelHeight;
+        double pad = 8 / pixelHeight;
+        double newsLine = Math.Max(19, (FontSize + 1) * 1.8) / pixelHeight;
+        double compactGap = 3 / pixelHeight;
+        double newsPad = 4 / pixelHeight;
+        double footerLine = Math.Max(13, (FontSize - 1) * 1.6) / pixelHeight;
+        double newsHeight = newsLines == 0 ? 0 : compactGap + 2 * newsPad + newsLines * newsLine;
+        // Title, column headings, one position row, compact footer, news.
+        // The removed overall status is already represented by STATUS.
+        double requestedHeight = 3 * pad + (2 + shownRows) * line + compactGap + footerLine + newsHeight;
+        double layoutScale = Math.Min(1.0, .95 / requestedHeight);
+        double panelHeight = requestedHeight * layoutScale;
+        double desiredWidth = Math.Max(360, FontSize * 36) / pixelWidth;
+        GetPanelBounds(panelHeight, Math.Min(desiredWidth, .96), out double left, out double top, out double right, out double bottom);
+
+        _layout.Clear();
+        AddBox(_panel, left, top, right, bottom);
+
+        double width = right - left;
+        double textX = left + width * 0.045;
+        double[] columnX = { textX, left + width * .24, left + width * .39, left + width * .69 };
+        double dividerHeight = 1.0 / pixelHeight;
+
+        _title.X = textX;
+        _title.Y = top + pad * layoutScale;
+        _title.FontSize = FontSize + 1;
+        _title.Text = "TRADE HOLD TIMER | v1.8";
+
+        AddBox(_headerDivider, textX, top + (pad + line) * layoutScale,
+            right - width * .045, top + (pad + line) * layoutScale + dividerHeight);
+        string[] headers = { "SIDE", "QTY", "ELAPSED", "STATUS" };
+        for (int j = 0; j < 4; j++)
+        {
+            var header = _columnLabels[j];
+            header.X = columnX[j];
+            header.Y = top + (2 * pad + line) * layoutScale;
+            header.FontSize = FontSize;
+            header.Text = headers[j];
+            header.ForeColor = PanelMutedColor;
+            AddLabel(header);
+        }
+
+        double rowStartY = top + (2 * pad + 2 * line) * layoutScale;
+        double rowSpacing = line * layoutScale;
+
+        var cells = _rowCells[0];
+        for (int j = 0; j < 4; j++)
+        {
+            var cell = cells[j];
+            cell.X = columnX[j];
+            cell.Y = rowStartY;
+            cell.FontSize = FontSize;
+            AddLabel(cell);
+        }
+
+        double statusDividerY = rowStartY + shownRows * rowSpacing;
+        AddBox(_statusDivider, textX, statusDividerY, right - width * .045, statusDividerY + dividerHeight);
         _footer.X = textX;
         _footer.Y = statusDividerY + compactGap * layoutScale;
         _footer.FontSize = Math.Max(8, FontSize - 1);
@@ -472,7 +512,7 @@ public class TradeHoldTimer : Indicator
         AddLabel(_footer);
 
         _newsBackground.Visible = false;
-        if (_newsBanner.Visible)
+        if (_displayNews)
         {
             double newsTop = _footer.Y + (footerLine + compactGap) * layoutScale;
             AddBox(_newsBackground, left + width * .025, newsTop,
@@ -528,8 +568,9 @@ public class TradeHoldTimer : Indicator
 
     public override void OnResizeAxis(bool isFinal)
     {
-        // Only reproject cached layout; never observe or reset trade lots here.
-        ProjectPanel();
+        // Resize and startup layout changes must remeasure the chart.
+        // Only rebuild geometry; do not read trades, reset timers or play sounds.
+        RefreshLayout();
     }
 
     private void ReadNewsCalendar(long now)
