@@ -2,7 +2,7 @@
 
 A DeepCharts C# custom indicator for monitoring the age of active futures entries and making a configurable minimum-hold threshold obvious during fast trading.
 
-## Current version (v1.6)
+## Current version (v1.9)
 
 The panel displays a single net futures position for the selected chart account and symbol. It reads `TradingApi.PositionNetQuantity` and measures time from the most recent observed entry, increase in absolute quantity, or reversal.
 
@@ -16,7 +16,7 @@ LONG → SHORT      = reset timer for the opposite side
 
 Partial exits do not shorten the timer: the inspected API cannot identify which lot was closed. The indicator cannot detect fills that leave the net quantity unchanged between observations, and the timestamp is an observation time rather than a confirmed execution timestamp.
 
-Default timing: **15 seconds minimum + 2 seconds buffer = SAFE at 17 seconds**. The indicator is a timing aid and not a guarantee of prop-firm compliance. Earlier versions were tested on SIM and the user's prop account; v1.6 requires local validation.
+Default timing: **15 seconds minimum + 2 seconds buffer = SAFE at 17 seconds**. The indicator is a timing aid and not a guarantee of prop-firm compliance. Earlier versions were tested on SIM and the user's prop account; v1.9 requires local validation.
 
 ## Settings
 
@@ -109,8 +109,7 @@ in PowerShell:
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools\Install-NewsCalendarTask.ps1
 ```
 
-The installer attempts the initial download and registers a per-user Windows
-scheduled task (at logon and every 15 minutes while logged in). Leave **Calendar file override** blank to use the path embedded at build time, based on the default DeepCharts Indicators directory. For a nonstandard directory, use the same explicit calendar path for both the sync script and the indicator override. Enable the news alert and set the warning interval as desired. Keep the repository in its installed location. To refresh manually:
+The installer replaces the previous task with a per-user Windows scheduled task at 12:00 local time (override with `-RefreshTime HH:mm`) plus logon catch-up. It sends no immediate network request. A valid snapshot already fetched that local day suppresses further automatic downloads; failed scheduled runs may retry twice at one-hour intervals, respecting Retry-After. If no snapshot exists, start the installed task once with `Start-ScheduledTask -TaskName 'deepTradeHolder-NewsCalendar'`. The indicator accepts a snapshot for at most 26 hours and still checks coverage. Daily retrieval can miss intraday calendar changes; verify important release times independently. Leave **Calendar file override** blank to use the path embedded at build time, based on the default DeepCharts Indicators directory. For a nonstandard directory, use the same explicit calendar path for both the sync script and the indicator override. Enable the news alert and set the warning interval as desired. Keep the repository in its installed location. To refresh manually:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools\Sync-NewsCalendar.ps1
