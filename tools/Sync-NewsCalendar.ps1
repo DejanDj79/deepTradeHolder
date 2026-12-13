@@ -1,42 +1,50 @@
-# Sync the public ShowMyTrades economic calendar to a small local file for DeepCharts.
-# Run every 15 minutes. No credentials and no broker/position information is sent.
+# Refresh the same Forex Factory weekly JSON feed used by FFZ.
+# No account data or credentials are sent. Keep the previous file on errors.
 param(
-    [string]$OutputPath = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Deepchart\tradehold-news.txt'),
+    [string]$OutputPath = '',
     [ValidatePattern('^(USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY)(,(USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY))*$')]
     [string]$Currencies = 'USD'
 )
 $ErrorActionPreference = 'Stop'
-$uri = "https://showmytrades.com/api/public/calendar/v1?currency=$Currencies&impact=high&days=7"
-$data = Invoke-RestMethod -Uri $uri -TimeoutSec 20
-if ($null -eq $data -or $null -eq $data.events -or $null -eq $data.server_time -or
-    -not $data.generated_at -or -not $data.to -or -not $data.from -or $null -eq $data.count) {
-    throw 'Calendar response is incomplete; retaining the previous file.'
-}
-$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-$server = [long]$data.server_time
-$generated = ([DateTimeOffset]::Parse([string]$data.generated_at)).ToUnixTimeSeconds()
-$from = ([DateTimeOffset]::Parse([string]$data.from)).ToUnixTimeSeconds()
-$to = ([DateTimeOffset]::Parse([string]$data.to)).ToUnixTimeSeconds()
-if ([Math]::Abs($server - $now) -gt 120 -or $generated -gt ($now + 120) -or
-    $generated -lt ($now - 5400) -or $from -gt $now -or $to -lt ($now + 3600)) {
-    throw 'Calendar clock, freshness or coverage is invalid; check Windows time and provider.'
-}
-$events = @($data.events)
-if ($events.Count -ne [int]$data.count -or $events.Count -gt 1000) {
-    throw 'Calendar event count is invalid.'
-}
-$lines = New-Object 'System.Collections.Generic.List[string]'
-$lines.Add("DTHNEWS1|$now|$generated|$from|$to|$Currencies")
-foreach ($e in $events) {
-    if ($e.impact -ne 'high' -or ($Currencies -split ',') -notcontains $e.currency) { continue }
-    if (-not $e.title -or -not $e.ts -or $e.status -notin @('scheduled','moved','tentative')) {
-        throw 'Invalid high-impact event; retaining the previous file.'
+if (-not $OutputPath) {
+    $docs = Join-Path $env:USERPROFILE 'Documents'
+    if ($env:OneDrive -and (Test-Path (Join-Path $env:OneDrive 'Documents'))) {
+        $docs = Join-Path $env:OneDrive 'Documents'
     }
-    $ts = [long]$e.ts
-    if ($ts -lt $from -or $ts -gt $to) { throw 'Event outside coverage.' }
+    $OutputPath = Join-Path $docs 'Deepchart\tradehold-news.txt'
+}
+$uri = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
+$response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 20 -Headers @{ Accept = 'application/json' } -UserAgent 'deepTradeHolder/1.4 EconomicCalendar'
+if ($response.Content.TrimStart() -notmatch '^\[') { throw 'Unexpected calendar response.' }
+$events = @($response.Content | ConvertFrom-Json)
+if ($events.Count -eq 0 -or $events.Count -gt 1000) { throw 'Empty or oversized calendar response.' }
+$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+# Weekly export follows the US/Eastern calendar. Reject a previous week's feed
+# rather than treating missing dates as an empty schedule.
+$zone = [TimeZoneInfo]::FindSystemTimeZoneById('Eastern Standard Time')
+$localToday = [TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $zone).Date
+$sunday = $localToday.AddDays(-[int]$localToday.DayOfWeek)
+$from = ([DateTimeOffset]([TimeZoneInfo]::ConvertTimeToUtc($sunday, $zone))).ToUnixTimeSeconds()
+$to = ([DateTimeOffset]([TimeZoneInfo]::ConvertTimeToUtc($sunday.AddDays(7), $zone))).ToUnixTimeSeconds() - 1
+$selected = $Currencies -split ','
+$lines = New-Object 'System.Collections.Generic.List[string]'
+# Both timestamp fields record successful retrieval, not provider publication.
+$lines.Add("DTHNEWS2|$now|$now|$from|$to|$Currencies")
+$seen = @{}
+foreach ($e in $events) {
+    if (-not $e.title -or -not $e.country -or -not $e.impact -or -not $e.date) {
+        throw 'Incomplete Forex Factory event.'
+    }
+    $rawDate = [string]$e.date
+    if ($rawDate -notmatch '(Z|[+-]\d{2}:\d{2})$') { throw 'Event date has no timezone offset.' }
+    $ts = ([DateTimeOffset]::Parse($rawDate, [Globalization.CultureInfo]::InvariantCulture)).ToUnixTimeSeconds()
+    if ($ts -lt $from -or $ts -gt $to) { throw 'Calendar week does not match the current US/Eastern week.' }
+    if ($e.impact -ne 'High' -or $selected -notcontains $e.country) { continue }
     $title = ([string]$e.title -replace '[\r\n|]', ' ').Trim()
+    if (-not $title) { throw 'Empty high-impact title.' }
     if ($title.Length -gt 160) { $title = $title.Substring(0,160) }
-    $lines.Add("$ts|$($e.currency)|$($e.status)|$title")
+    $line = "$ts|$($e.country)|scheduled|$title"
+    if (-not $seen.ContainsKey($line)) { $seen[$line] = $true; $lines.Add($line) }
 }
 $directory = Split-Path -Parent $OutputPath
 if (-not $directory) { throw 'Use an absolute OutputPath.' }
@@ -49,4 +57,4 @@ try {
 } finally {
     if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
 }
-Write-Host "Updated $($lines.Count - 1) high-impact events: $OutputPath"
+Write-Host "Updated $($lines.Count - 1) high-impact Forex Factory events: $OutputPath"
