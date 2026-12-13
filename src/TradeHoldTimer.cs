@@ -127,6 +127,10 @@ public class TradeHoldTimer : Indicator
     private IAnnotation _title;
     private IAnnotation _columns;
     private readonly List<IAnnotation> _rows = new List<IAnnotation>();
+    private readonly List<IAnnotation> _columnLabels = new List<IAnnotation>();
+    private readonly List<IAnnotation[]> _rowCells = new List<IAnnotation[]>();
+    private IAnnotation _headerDivider, _statusDivider;
+    private readonly List<(IAnnotation Shape, double X1, double Y1, double X2, double Y2, bool IsText)> _layout = new();
     private IAnnotation _overallStatus;
     private IAnnotation _footer;
 
@@ -145,35 +149,44 @@ public class TradeHoldTimer : Indicator
     public override void OnSet(bool setDefault, bool themeOverride)
     {
         OnEndCall = CallHandler.HistRT;
-        Description = $"v1.2 | Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
+        OnResizeCall = CallHandler.HistRT;
+        Description = $"v1.3 | Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
     }
 
     public override void OnLoad()
     {
-        _panel = VAn.CreateAnnotation(AnnotationType.Rectangle);
-        _panel.CoordinateXType = CoordinateTypeEnum.Relative;
-        _panel.CoordinateYType = CoordinateTypeEnum.Relative;
+        _layout.Clear();
+        // Use the same native absolute-coordinate renderer as DeepLens.
+        // Relative rectangle coordinates have not produced reliable fills.
+        _panel = CreatePanelShape();
+        _panel.BackColor = ColorRef.FromRgb(25, 28, 34);
+        _panel.LineColor = ColorRef.FromRgb(85, 92, 104);
         _panel.LineWidth = 1;
-        _panel.LineColor = ColorRef.FromRgb(110, 110, 120);
-        _panel.BackColor = ColorRef.FromRgb(25, 27, 31);
-        _panel.LineColor = ColorRef.FromRgb(75, 81, 92);
-        VAn.AddAnnotation(IndVars.FrontAnnList, _panel);
 
-        // Register the news background before the foreground labels.
-        _newsBackground = VAn.CreateAnnotation(AnnotationType.Rectangle);
-        _newsBackground.CoordinateXType = CoordinateTypeEnum.Relative;
-        _newsBackground.CoordinateYType = CoordinateTypeEnum.Relative;
+        _newsBackground = CreatePanelShape();
         _newsBackground.LineWidth = 1;
         _newsBackground.LineColor = ColorRef.FromRgb(155, 60, 65);
-        _newsBackground.Visible = false;
-        VAn.AddAnnotation(IndVars.FrontAnnList, _newsBackground);
+
+        _headerDivider = CreatePanelShape();
+        _statusDivider = CreatePanelShape();
+        _headerDivider.BackColor = _statusDivider.BackColor = ColorRef.FromRgb(65, 72, 84);
+        _headerDivider.LineWidth = _statusDivider.LineWidth = 0;
 
         _title = CreateText(true, FontSize + 1);
         _columns = CreateText(true, FontSize);
+        _columnLabels.Clear();
+        _columnLabels.Add(_columns);
+        for (int j = 1; j < 4; j++) _columnLabels.Add(CreateText(true, FontSize));
 
         _rows.Clear();
-        for (int i = 0; i < VisibleRows; i++)
-            _rows.Add(CreateText(false, FontSize));
+        _rowCells.Clear();
+        for (int i = 0; i < Math.Clamp(VisibleRows, 1, 15); i++)
+        {
+            var cells = new IAnnotation[4];
+            for (int j = 0; j < 4; j++) cells[j] = CreateText(false, FontSize);
+            _rows.Add(cells[0]);
+            _rowCells.Add(cells);
+        }
 
         _overallStatus = CreateText(true, FontSize);
         _footer = CreateText(false, Math.Max(8, FontSize - 1));
@@ -193,11 +206,34 @@ public class TradeHoldTimer : Indicator
         StatusMessage = null;
     }
 
+    private IAnnotation CreatePanelShape()
+    {
+        var shape = VAn.CreateAnnotation(AnnotationType.Rectangle);
+        shape.Area = ChartAreaRef.Main;
+        shape.CoordinateXType = CoordinateTypeEnum.Absolute;
+        shape.CoordinateYType = CoordinateTypeEnum.Absolute;
+        shape.UseAxisWithSpace = false;
+        shape.PlotForeground = true;
+        shape.Margin = MarginEnum.None;
+        shape.PixelMargin = 0;
+        shape.MinPxForMargin = 0;
+        shape.Visible = false;
+        VAn.AddAnnotation(IndVars.Ann_List, shape);
+        return shape;
+    }
+
     private IAnnotation CreateText(bool bold, int fontSize)
     {
         var label = VAn.CreateAnnotation(AnnotationType.Text);
-        label.CoordinateXType = CoordinateTypeEnum.Relative;
-        label.CoordinateYType = CoordinateTypeEnum.Relative;
+        label.Area = ChartAreaRef.Main;
+        label.CoordinateXType = CoordinateTypeEnum.Absolute;
+        label.CoordinateYType = CoordinateTypeEnum.Absolute;
+        label.UseAxisWithSpace = false;
+        label.PlotForeground = true;
+        label.Margin = MarginEnum.None;
+        label.PixelMargin = 0;
+        label.MinPxForMargin = 0;
+        label.Visible = false;
         label.TextAlign = TextAlignment.VLeftHTop;
         label.ForeColor = ColorRef.FromRgb(230, 230, 235);
         label.FontBold = bold;
@@ -232,69 +268,86 @@ public class TradeHoldTimer : Indicator
         double pad = 8 / pixelHeight;
         double newsLine = Math.Max(19, (FontSize + 1) * 1.8) / pixelHeight;
         double newsHeight = newsLines == 0 ? 0 : 2 * pad + newsLines * newsLine;
-        double requestedHeight = 3 * pad + (4 + shownRows) * line + newsHeight;
+        double requestedHeight = 5 * pad + (4 + shownRows) * line + newsHeight;
         double layoutScale = Math.Min(1.0, .95 / requestedHeight);
         double panelHeight = requestedHeight * layoutScale;
-        double desiredWidth = Math.Max(280, FontSize * 29) / pixelWidth;
+        double desiredWidth = Math.Max(320, FontSize * 32) / pixelWidth;
         GetPanelBounds(panelHeight, Math.Clamp(desiredWidth, .20, .96), out double left, out double top, out double right, out double bottom);
 
-        _panel.X = left;
-        _panel.X2 = right;
-        _panel.Y = top;
-        _panel.Y2 = bottom;
+        _layout.Clear();
+        AddBox(_panel, left, top, right, bottom);
 
         double width = right - left;
         double textX = left + width * 0.045;
+        double[] columnX = { textX, left + width * .24, left + width * .39, left + width * .69 };
+        double dividerHeight = 1.0 / pixelHeight;
 
         _title.X = textX;
         _title.Y = top + pad * layoutScale;
         _title.FontSize = FontSize + 1;
-        _title.Text = "TRADE HOLD TIMER | v1.2";
+        _title.Text = "TRADE HOLD TIMER | v1.3";
 
-        _columns.X = textX;
-        _columns.Y = top + (pad + line) * layoutScale;
-        _columns.FontSize = FontSize;
-        _columns.Text = "SIDE     QTY     ELAPSED     STATUS";
+        AddBox(_headerDivider, textX, top + (pad + line) * layoutScale,
+            right - width * .045, top + (pad + line) * layoutScale + dividerHeight);
+        string[] headers = { "SIDE", "QTY", "ELAPSED", "STATUS" };
+        for (int j = 0; j < 4; j++)
+        {
+            var header = _columnLabels[j];
+            header.X = columnX[j];
+            header.Y = top + (2 * pad + line) * layoutScale;
+            header.FontSize = FontSize;
+            header.Text = headers[j];
+            header.ForeColor = ColorRef.FromRgb(175, 178, 188);
+            AddLabel(header);
+        }
 
-        double rowStartY = top + (pad + 2 * line) * layoutScale;
+        double rowStartY = top + (2 * pad + 2 * line) * layoutScale;
         double rowSpacing = line * layoutScale;
 
         int firstLot = Math.Max(0, _lots.Count - _rows.Count);
         for (int i = 0; i < _rows.Count; i++)
         {
-            IAnnotation row = _rows[i];
-            row.Visible = i < shownRows;
-            if (!row.Visible) continue;
-            row.X = textX;
-            row.Y = rowStartY + i * rowSpacing;
-            row.FontSize = FontSize;
+            var cells = _rowCells[i];
+            if (i >= shownRows)
+            {
+                foreach (var cell in cells) cell.Visible = false;
+                continue;
+            }
 
             int lotIndex = firstLot + i;
+            string[] values;
+            ColorRef color;
             if (lotIndex < _lots.Count)
             {
                 TradeLot lot = _lots[lotIndex];
                 TimeSpan elapsed = DateTime.UtcNow - lot.OpenedAtUtc;
-                if (elapsed < TimeSpan.Zero)
-                    elapsed = TimeSpan.Zero;
-
-                string side = lot.Direction > 0 ? "LONG" : "SHORT";
-                string status = GetStatus(elapsed, out ColorRef color);
-                row.ForeColor = color;
-                row.Text = $"{side,-6} {lot.Quantity,-7} {FormatElapsed(elapsed),-10} {status}";
-            }
-            else if (_lots.Count == 0 && i == 0)
-            {
-                row.ForeColor = ColorRef.FromRgb(230, 230, 235);
-                row.Text = "FLAT   --      00:00.0     WAITING";
+                if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+                string status = GetStatus(elapsed, out color);
+                values = new[] { lot.Direction > 0 ? "LONG" : "SHORT",
+                    lot.Quantity.ToString(), FormatElapsed(elapsed), status };
             }
             else
             {
-                row.Text = "";
+                color = ColorRef.FromRgb(230, 230, 235);
+                values = new[] { "FLAT", "--", "00:00.0", "WAITING" };
+            }
+
+            for (int j = 0; j < 4; j++)
+            {
+                var cell = cells[j];
+                cell.X = columnX[j];
+                cell.Y = rowStartY + i * rowSpacing;
+                cell.FontSize = FontSize;
+                cell.ForeColor = color;
+                cell.Text = values[j];
+                AddLabel(cell);
             }
         }
 
+        double statusDividerY = rowStartY + shownRows * rowSpacing;
+        AddBox(_statusDivider, textX, statusDividerY, right - width * .045, statusDividerY + dividerHeight);
         _overallStatus.X = textX;
-        _overallStatus.Y = rowStartY + shownRows * rowSpacing;
+        _overallStatus.Y = statusDividerY + pad * layoutScale;
         _overallStatus.FontSize = FontSize;
 
         bool allSafeNow = false;
@@ -355,17 +408,69 @@ public class TradeHoldTimer : Indicator
         _columns.ForeColor = ColorRef.FromRgb(175, 178, 188);
         _footer.ForeColor = ColorRef.FromRgb(150, 153, 163);
 
-        _newsBackground.Visible = _newsBanner.Visible;
+        AddLabel(_title);
+        AddLabel(_overallStatus);
+        AddLabel(_footer);
+
+        _newsBackground.Visible = false;
         if (_newsBanner.Visible)
         {
             double newsTop = _footer.Y + (line + pad) * layoutScale;
-            _newsBackground.X = left + width * .025;
-            _newsBackground.X2 = right - width * .025;
-            _newsBackground.Y = newsTop;
-            _newsBackground.Y2 = bottom - pad * layoutScale;
+            AddBox(_newsBackground, left + width * .025, newsTop,
+                right - width * .025, bottom - pad * layoutScale);
             _newsBanner.X = textX;
             _newsBanner.Y = newsTop + pad * .5 * layoutScale;
+            AddLabel(_newsBanner);
         }
+        ProjectPanel();
+    }
+
+    private void AddBox(IAnnotation shape, double x1, double y1, double x2, double y2)
+    {
+        _layout.Add((shape, x1, y1, x2, y2, false));
+    }
+
+    private void AddLabel(IAnnotation label)
+    {
+        _layout.Add((label, label.X, label.Y, 0, 0, true));
+    }
+
+    // The layout is kept in normalized screen coordinates, while the SDK
+    // draws every element using absolute chart-axis coordinates.
+    private void ProjectPanel()
+    {
+        if (_layout.Count == 0) return;
+        if (AxisX == null || AxisY == null)
+        {
+            foreach (var item in _layout) item.Shape.Visible = false;
+            return;
+        }
+        double xmin = AxisX.ViewMinimum, xmax = AxisX.ViewMaximum;
+        double ymin = AxisY.ViewMinimum, ymax = AxisY.ViewMaximum;
+        if (!double.IsFinite(xmin) || !double.IsFinite(xmax) ||
+            !double.IsFinite(ymin) || !double.IsFinite(ymax) ||
+            xmax <= xmin || ymax <= ymin)
+        {
+            foreach (var item in _layout) item.Shape.Visible = false;
+            return;
+        }
+        foreach (var item in _layout)
+        {
+            item.Shape.X = xmin + item.X1 * (xmax - xmin);
+            item.Shape.Y = ymax - item.Y1 * (ymax - ymin);
+            if (!item.IsText)
+            {
+                item.Shape.X2 = xmin + item.X2 * (xmax - xmin);
+                item.Shape.Y2 = ymax - item.Y2 * (ymax - ymin);
+            }
+            item.Shape.Visible = true;
+        }
+    }
+
+    public override void OnResizeAxis(bool isFinal)
+    {
+        // Only reproject cached layout; never observe or reset trade lots here.
+        ProjectPanel();
     }
 
     private void ReadNewsCalendar(long now)
