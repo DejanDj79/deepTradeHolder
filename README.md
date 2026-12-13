@@ -2,59 +2,21 @@
 
 A DeepCharts C# custom indicator for monitoring the age of active futures entries and making a configurable minimum-hold threshold obvious during fast trading.
 
-## Current status
+## Current version (v1.4)
 
-The V1 trading logic has been implemented and tested on DeepCharts SIM:
-
-- reads the current position through `TradingApi : ITradingAPI`,
-- detects Flat → Long and Flat → Short,
-- creates a separate timer when absolute net position quantity increases,
-- keeps existing timers running during scale-in,
-- handles partial reductions,
-- clears timers when the position becomes flat,
-- resets correctly on Long ↔ Short reversal,
-- shows `HOLD`, `MIN REACHED`, and `SAFE`,
-- shows an overall `POSITION: NOT ALL SAFE / MIN REACHED / ALL SAFE` state,
-- can play a one-shot sound when the whole active position first becomes `ALL SAFE`.
-
-Default timing is **15 seconds minimum + 2 seconds safety buffer = SAFE at 17 seconds**.
-
-The indicator is a timing aid. It does not guarantee compliance with any prop-firm rule.
-
-## How the multi-entry timer works
-
-DeepCharts currently exposes aggregate position quantities:
-
-- `PositionNetQuantity`
-- `PositionBuyQuantity`
-- `PositionSellQuantity`
-
-It does not expose the identity or original fill timestamp of each currently open futures lot through the inspected `ITradingAPI` surface.
-
-For that reason, deepTradeHolder reconstructs active entries from changes in net quantity:
+The panel displays a single net futures position for the selected chart account and symbol. It reads `TradingApi.PositionNetQuantity` and measures time from the most recent observed entry, increase in absolute quantity, or reversal.
 
 ```text
-FLAT → LONG 1       = create entry timer #1
-LONG 1 → LONG 2     = create entry timer #2
-LONG 2 → LONG 3     = create entry timer #3
-LONG 3 → LONG 2     = partial reduction
-LONG 2 → FLAT       = clear active timers
-LONG → SHORT        = clear old side and start the new side
+FLAT → LONG 1     = start timer
+LONG 1 → LONG 2   = reset timer, display LONG 2
+LONG 2 → LONG 1   = keep timer, display LONG 1
+LONG 1 → FLAT     = clear timer
+LONG → SHORT      = reset timer for the opposite side
 ```
 
-Each increase in absolute position quantity gets its own start time.
+Partial exits do not shorten the timer: the inspected API cannot identify which lot was closed. The indicator cannot detect fills that leave the net quantity unchanged between observations, and the timestamp is an observation time rather than a confirmed execution timestamp.
 
-For partial reductions, the API does not identify which original entry was closed. The indicator therefore removes displayed entry quantity using **FIFO**. This affects only which individual timer row remains visible after a partial reduction; the primary safety signal is the overall status.
-
-## Overall position status
-
-The overall status is based on the **youngest active entry**:
-
-- younger than the minimum → `POSITION: NOT ALL SAFE`
-- minimum reached but still inside the safety buffer → `POSITION: MIN REACHED`
-- youngest entry past minimum + buffer → `POSITION: ALL SAFE`
-
-If the youngest active entry is SAFE, every older active entry is also SAFE.
+Default timing: **15 seconds minimum + 2 seconds buffer = SAFE at 17 seconds**. The indicator is a timing aid and not a guarantee of prop-firm compliance. Earlier versions were tested on SIM and the user's prop account; v1.4 requires local validation.
 
 ## Settings
 
@@ -72,7 +34,6 @@ The sound fires once when the overall status enters `ALL SAFE`. Adding a new ent
 
 ### Layout
 
-- **Visible rows** — maximum number of active entry timers displayed; if there are more, the newest rows are shown
 - **Panel position** — `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`; positions the entire panel including the expandable news section
 - **Font size**
 
@@ -112,17 +73,16 @@ After building, reload/restart DeepCharts and look under **Indicators → Person
 
 The chart displays a countdown and scheduled release title during the configured
 pre-news warning window (10 minutes by default), even while the position is flat.
-At the scheduled release time the banner briefly shows NEWS RELEASE TIME, then
-POST-NEWS WARNING with the remaining time in the post-release interval (5 minutes
-by default). Set **Warning minutes after release** to 0 to disable the post-news
+Each event occupies one line: e.g. `14:30 USD Non-Farm Payrolls 09:42`.
+At the scheduled time the timer shows NOW, then a + countdown for the remaining
+post-release interval (5 minutes by default). Set **Warning minutes after release** to 0 to disable the post-news
 interval. The countdown is based on the scheduled time, not confirmation of
 publication. Recently observed releases are retained in memory during the
 post-news interval if they disappear from a refreshed feed; if the indicator is
 reloaded after a release, a removed event may no longer be available.
 News is informational only; it never submits, cancels or blocks orders.
 
-The independent Windows PowerShell script fetches the documented, no-key
-[ShowMyTrades economic calendar API](https://showmytrades.com/docs/api/economic-calendar).
+The independent Windows PowerShell script fetches the same [Forex Factory weekly JSON export](https://nfs.faireconomy.media/ff_calendar_thisweek.json) as FFZ, without an API key. The public export may be rate limited or change. The snapshot records successful retrieval time, not the provider's publication time.
 USD high-impact releases are the default; the provider's impact classification
 may differ from a prop firm's restricted-event list. No account data is sent.
 The script writes a local calendar atomically and retains the previous file
@@ -135,11 +95,8 @@ in PowerShell:
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools\Install-NewsCalendarTask.ps1
 ```
 
-The installer downloads the initial calendar and registers a per-user Windows
-scheduled task (every 15 minutes while logged in). In Trade Hold Timer settings,
-under **News alerts**, paste the absolute calendar path printed by the script.
-Enable the news alert and set the warning interval as desired. Keep the
-repository in its installed location. To refresh manually:
+The installer attempts the initial download and registers a per-user Windows
+scheduled task (at logon and every 15 minutes while logged in). Leave **Calendar file override** blank to use the path embedded at build time, based on the default DeepCharts Indicators directory. For a nonstandard directory, use the same explicit calendar path for both the sync script and the indicator override. Enable the news alert and set the warning interval as desired. Keep the repository in its installed location. To refresh manually:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools\Sync-NewsCalendar.ps1
@@ -148,8 +105,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools\Sync-NewsCal
 The calendar uses UTC internally; displayed times use the Windows local
 timezone. Synchronize the Windows clock. Missing, malformed or stale calendar
 data produces a visible warning rather than implying there are no news events.
-Tentative release times are explicitly labeled. The indicator reads the file
-through the SDK's desktop personal-only file API; notifications are updated
+The Forex Factory JSON export may not distinguish tentative times from confirmed scheduled times. The indicator reads the file
+through the SDK's desktop personal-only file API (the installed API declaration was inspected, but runtime access is not yet verified); notifications are updated
 on real-time chart calculation callbacks, not an independent wall-clock
 timer. It is not a guarantee of complete coverage or an exact alert on
 inactive charts. Verify provider availability, SDK file access and actual
@@ -166,8 +123,8 @@ Unregister-ScheduledTask -TaskName 'deepTradeHolder-NewsCalendar' -Confirm:$fals
 - Trading integration is desktop-only because DeepCharts marks `TradingApi` / `ITradingAPI` as desktop-only.
 - The inspected API does not expose individual open-lot identity or original execution timestamps.
 - If the indicator is added while a position is already open, its timer starts when that position is first observed by the indicator, not at the historical fill time.
-- Partial reductions cannot be matched to a specific original entry, so FIFO is used for the displayed entry list.
-- The current documented indicator API does not expose mouse/drag events or a real scroll-container control. The V1 therefore uses corner-position presets and displays the newest `Visible rows`.
+- Partial reductions cannot be matched to an original entry, so the last observed scale-in time is retained conservatively.
+- The current documented indicator API does not expose mouse/drag events; the panel uses corner-position presets.
 
 ## Source
 
@@ -175,4 +132,4 @@ The project structure follows Volumetrica Trading's official DeepCharts indicato
 
 https://github.com/VolumetricaTrading/deepchart-indicators-api
 
-See [docs/TradeHoldTimer-V1.md](docs/TradeHoldTimer-V1.md) for implementation notes and tested behavior.
+See [docs/TradeHoldTimer-V1.md](docs/TradeHoldTimer-V1.md) for historical V1 implementation notes and tests; the multi-entry display described there was replaced in v1.4.
