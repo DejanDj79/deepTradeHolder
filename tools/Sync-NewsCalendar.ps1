@@ -30,21 +30,54 @@ $selected = $Currencies -split ','
 $lines = New-Object 'System.Collections.Generic.List[string]'
 # Both timestamp fields record successful retrieval, not provider publication.
 $lines.Add("DTHNEWS2|$now|$now|$from|$to|$Currencies")
-$seen = @{}
-foreach ($e in $events) {
-    if (-not $e.title -or -not $e.country -or -not $e.impact -or -not $e.date) {
-        throw 'Incomplete Forex Factory event.'
+# Parse only timezone-qualified instants, independently of the Windows locale.
+# PowerShell versions differ in whether JSON date values remain strings.
+function Convert-CalendarInstant($value) {
+    if ($value -is [DateTimeOffset]) { return $value.ToUnixTimeSeconds() }
+    if ($value -is [DateTime]) {
+        if ($value.Kind -eq [DateTimeKind]::Unspecified) { throw 'Date has no timezone.' }
+        return ([DateTimeOffset]$value).ToUnixTimeSeconds()
     }
-    $rawDate = [string]$e.date
-    if ($rawDate -notmatch '(Z|[+-]\d{2}:\d{2})$') { throw 'Event date has no timezone offset.' }
-    $ts = ([DateTimeOffset]::Parse($rawDate, [Globalization.CultureInfo]::InvariantCulture)).ToUnixTimeSeconds()
-    if ($ts -lt $from -or $ts -gt $to) { throw 'Calendar week does not match the current US/Eastern week.' }
-    if ($e.impact -ne 'High' -or $selected -notcontains $e.country) { continue }
+    $raw = ([string]$value).Trim()
+    if ($raw -notmatch '(Z|[+-]\d{2}:\d{2})$') { throw "Date has no timezone offset: '$raw'" }
+    $parsed = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse($raw, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+        throw "Invalid date: '$raw'"
+    }
+    return $parsed.ToUnixTimeSeconds()
+}
+
+$seen = @{}
+$currentWeekRows = 0
+foreach ($e in $events) {
+    if (-not $e.title -or -not $e.country -or -not $e.impact) {
+        throw 'Incomplete Forex Factory event metadata.'
+    }
+    $isTarget = $e.impact -eq 'High' -and $selected -contains $e.country
+    try {
+        $ts = Convert-CalendarInstant $e.date
+    } catch {
+        if ($isTarget) {
+            throw "Cannot parse HIGH impact event '$($e.title)' ($($e.country)): $($_.Exception.Message)"
+        }
+        # Non-target events (holidays, low impact, etc.) must not prevent
+        # valid USD high-impact releases from being written.
+        continue
+    }
+    if ($ts -ge $from -and $ts -le $to) { $currentWeekRows++ }
+    if (-not $isTarget) { continue }
+    if ($ts -lt $from -or $ts -gt $to) {
+        throw "High-impact event '$($e.title)' has date '$($e.date)' outside the expected US/Eastern week."
+    }
     $title = ([string]$e.title -replace '[\r\n|]', ' ').Trim()
     if (-not $title) { throw 'Empty high-impact title.' }
     if ($title.Length -gt 160) { $title = $title.Substring(0,160) }
     $line = "$ts|$($e.country)|scheduled|$title"
     if (-not $seen.ContainsKey($line)) { $seen[$line] = $true; $lines.Add($line) }
+}
+if ($currentWeekRows -eq 0) {
+    throw 'No dated events in the expected calendar week; retaining previous file.'
 }
 $directory = Split-Path -Parent $OutputPath
 if (-not $directory) { throw 'Use an absolute OutputPath.' }
