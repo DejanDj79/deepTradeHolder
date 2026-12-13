@@ -100,6 +100,12 @@ public class TradeHoldTimer : Indicator
     [VolCustom(CategoryIndex = 3, PropertyIndex = 3, MinValue = 0, MaxValue = 60, IncrementValue = 1)]
     public int NewsPostWarningMinutes { get; set; } = 5;
 
+    [Category("News alerts")]
+    [DisplayName("Preview news layout (TEST only)")]
+    [Description("Display a labeled example news warning to test the panel layout. Disable before trading.")]
+    [VolCustom(CategoryIndex = 3, PropertyIndex = 4)]
+    public bool PreviewNewsLayout { get; set; } = false;
+
     #endregion
 
     private IAnnotation _newsBackground;
@@ -139,7 +145,7 @@ public class TradeHoldTimer : Indicator
     public override void OnSet(bool setDefault, bool themeOverride)
     {
         OnEndCall = CallHandler.HistRT;
-        Description = $"v1.1 | Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
+        Description = $"v1.2 | Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
     }
 
     public override void OnLoad()
@@ -149,7 +155,8 @@ public class TradeHoldTimer : Indicator
         _panel.CoordinateYType = CoordinateTypeEnum.Relative;
         _panel.LineWidth = 1;
         _panel.LineColor = ColorRef.FromRgb(110, 110, 120);
-        _panel.BackColor = ColorRef.FromRgb(25, 27, 31).WithOpacity(88);
+        _panel.BackColor = ColorRef.FromRgb(25, 27, 31);
+        _panel.LineColor = ColorRef.FromRgb(75, 81, 92);
         VAn.AddAnnotation(IndVars.FrontAnnList, _panel);
 
         // Register the news background before the foreground labels.
@@ -204,17 +211,32 @@ public class TradeHoldTimer : Indicator
         if (_panel == null)
             return;
 
-        // Read the news state first so the whole panel can be anchored and sized
-        // as one unit. No network requests are made by this callback.
+        decimal net = TradingApi.PositionNetQuantity;
+        if (isRt) UpdateTradeLots(net);
+
+        // Size to the displayed rows rather than the configured row capacity.
+        // Measure the chart to avoid large gaps on tall charts.
         UpdateNewsBanner(isRt);
+        int shownRows = Math.Max(1, Math.Min(_lots.Count, _rows.Count));
         int newsLines = _newsBanner.Visible ? _newsBanner.Text.Split('\n').Length : 0;
-        double newsHeight = newsLines == 0 ? 0 : .024 + newsLines * .034;
-        double requestedHeight = .19 + _rows.Count * .034 + newsHeight;
-        // Keep even a 15-row panel with several simultaneous releases within
-        // the vertical chart bounds. Normal configurations keep their old spacing.
+        double pixelHeight = 650, pixelWidth = 1000;
+        try
+        {
+            var measures = VAn.GetChartAreaMeasures(ChartAreaRef.Main);
+            if (measures.PixelHeight > 0) pixelHeight = measures.PixelHeight;
+            if (measures.PixelWidth > 0) pixelWidth = measures.PixelWidth;
+        }
+        catch (Exception) { /* Fall back to conservative dimensions. */ }
+        double linePixels = Math.Max(18, FontSize * 1.8);
+        double line = linePixels / pixelHeight;
+        double pad = 8 / pixelHeight;
+        double newsLine = Math.Max(19, (FontSize + 1) * 1.8) / pixelHeight;
+        double newsHeight = newsLines == 0 ? 0 : 2 * pad + newsLines * newsLine;
+        double requestedHeight = 3 * pad + (4 + shownRows) * line + newsHeight;
         double layoutScale = Math.Min(1.0, .95 / requestedHeight);
         double panelHeight = requestedHeight * layoutScale;
-        GetPanelBounds(panelHeight, out double left, out double top, out double right, out double bottom);
+        double desiredWidth = Math.Max(280, FontSize * 29) / pixelWidth;
+        GetPanelBounds(panelHeight, Math.Clamp(desiredWidth, .20, .96), out double left, out double top, out double right, out double bottom);
 
         _panel.X = left;
         _panel.X2 = right;
@@ -225,27 +247,24 @@ public class TradeHoldTimer : Indicator
         double textX = left + width * 0.045;
 
         _title.X = textX;
-        _title.Y = top + 0.018 * layoutScale;
+        _title.Y = top + pad * layoutScale;
         _title.FontSize = FontSize + 1;
-        _title.Text = "TRADE HOLD TIMER | v1.1";
+        _title.Text = "TRADE HOLD TIMER | v1.2";
 
         _columns.X = textX;
-        _columns.Y = top + 0.058 * layoutScale;
+        _columns.Y = top + (pad + line) * layoutScale;
         _columns.FontSize = FontSize;
         _columns.Text = "SIDE     QTY     ELAPSED     STATUS";
 
-        decimal net = TradingApi.PositionNetQuantity;
-
-        if (isRt)
-            UpdateTradeLots(net);
-
-        double rowStartY = top + 0.095 * layoutScale;
-        double rowSpacing = 0.034 * layoutScale;
+        double rowStartY = top + (pad + 2 * line) * layoutScale;
+        double rowSpacing = line * layoutScale;
 
         int firstLot = Math.Max(0, _lots.Count - _rows.Count);
         for (int i = 0; i < _rows.Count; i++)
         {
             IAnnotation row = _rows[i];
+            row.Visible = i < shownRows;
+            if (!row.Visible) continue;
             row.X = textX;
             row.Y = rowStartY + i * rowSpacing;
             row.FontSize = FontSize;
@@ -275,7 +294,7 @@ public class TradeHoldTimer : Indicator
         }
 
         _overallStatus.X = textX;
-        _overallStatus.Y = rowStartY + _rows.Count * rowSpacing + 0.006 * layoutScale;
+        _overallStatus.Y = rowStartY + shownRows * rowSpacing;
         _overallStatus.FontSize = FontSize;
 
         bool allSafeNow = false;
@@ -328,7 +347,7 @@ public class TradeHoldTimer : Indicator
         }
 
         _footer.X = textX;
-        _footer.Y = _overallStatus.Y + 0.032 * layoutScale;
+        _footer.Y = _overallStatus.Y + line * layoutScale;
         _footer.FontSize = Math.Max(8, FontSize - 1);
         _footer.Text = $"Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
 
@@ -339,13 +358,13 @@ public class TradeHoldTimer : Indicator
         _newsBackground.Visible = _newsBanner.Visible;
         if (_newsBanner.Visible)
         {
-            double newsTop = _footer.Y + .04 * layoutScale;
+            double newsTop = _footer.Y + (line + pad) * layoutScale;
             _newsBackground.X = left + width * .025;
             _newsBackground.X2 = right - width * .025;
             _newsBackground.Y = newsTop;
-            _newsBackground.Y2 = bottom - .012 * layoutScale;
+            _newsBackground.Y2 = bottom - pad * layoutScale;
             _newsBanner.X = textX;
-            _newsBanner.Y = newsTop + .009 * layoutScale;
+            _newsBanner.Y = newsTop + pad * .5 * layoutScale;
         }
     }
 
@@ -408,16 +427,30 @@ public class TradeHoldTimer : Indicator
     {
         if (_newsBanner == null) return;
         _newsBanner.Visible = false;
-        if (!EnableNewsAlerts || !isRt || VAn.IsReplayData) return;
+        if (!EnableNewsAlerts) return;
 
         _newsBanner.FontSize = Math.Max(11, FontSize + 1);
         _newsBanner.ForeColor = ColorRef.FromRgb(255, 240, 220);
         _newsBackground.BackColor = ColorRef.FromRgb(95, 52, 20);
         _newsBackground.LineColor = ColorRef.FromRgb(165, 104, 46);
 
+        if (PreviewNewsLayout)
+        {
+            _newsBackground.BackColor = ColorRef.FromRgb(125, 25, 35);
+            _newsBackground.LineColor = ColorRef.FromRgb(190, 65, 75);
+            _newsBanner.Text = "TEST | HIGH IMPACT NEWS | 09:42\n14:30 USD | Non-Farm Payrolls\nPREVIEW ONLY - NOT LIVE NEWS";
+            _newsBanner.Visible = true;
+            return;
+        }
+        if (VAn.IsReplayData)
+        {
+            _newsBanner.Text = "NEWS | Disabled during replay";
+            _newsBanner.Visible = true;
+            return;
+        }
         if (string.IsNullOrWhiteSpace(NewsCalendarPath))
         {
-            _newsBanner.Text = "NEWS | Calendar file not configured";
+            _newsBanner.Text = "NEWS | Calendar not configured";
             _newsBanner.Visible = true;
             return;
         }
@@ -446,6 +479,14 @@ public class TradeHoldTimer : Indicator
             if (!fresh || _newsReadError.Length != 0)
             {
                 _newsBanner.Text = "NEWS | " + (_newsReadError.Length != 0 ? _newsReadError : "Calendar stale / incomplete");
+                _newsBanner.Visible = true;
+            }
+            else
+            {
+                _newsBanner.Text = isRt ? "NEWS | No active warning" : "NEWS | Waiting for live updates";
+                _newsBackground.BackColor = ColorRef.FromRgb(36, 42, 50);
+                _newsBackground.LineColor = ColorRef.FromRgb(75, 81, 92);
+                _newsBanner.ForeColor = ColorRef.FromRgb(175, 181, 192);
                 _newsBanner.Visible = true;
             }
             return;
@@ -485,6 +526,7 @@ public class TradeHoldTimer : Indicator
         }
         if (upcoming.Count > 3) text += $"\n+{upcoming.Count - 3} more";
         if (!fresh || _newsReadError.Length != 0) text += "\nWARNING: calendar not verified / stale";
+        if (!isRt) text += "\nWaiting for live updates";
         _newsBanner.Text = text;
         _newsBanner.Visible = true;
     }
@@ -607,12 +649,11 @@ public class TradeHoldTimer : Indicator
         return $"{minutes:00}:{elapsed.Seconds:00}.{elapsed.Milliseconds / 100}";
     }
 
-    private void GetPanelBounds(double panelHeight, out double left, out double top, out double right, out double bottom)
+    private void GetPanelBounds(double panelHeight, double panelWidth, out double left, out double top, out double right, out double bottom)
     {
-        const double leftMarginX = -0.007;
-        const double rightShiftX = 0.187;
+        const double leftMarginX = 0.02;
+        const double rightMarginX = 0.02;
         const double marginY = 0.025;
-        const double panelWidth = 0.30;
 
         switch (PanelPosition)
         {
@@ -627,13 +668,13 @@ public class TradeHoldTimer : Indicator
                 break;
 
             case TradeHoldPanelPosition.BottomRight:
-                left = 1.0 - panelWidth + rightShiftX;
+                left = 1.0 - panelWidth - rightMarginX;
                 top = 1.0 - marginY - panelHeight;
                 break;
 
             case TradeHoldPanelPosition.TopRight:
             default:
-                left = 1.0 - panelWidth + rightShiftX;
+                left = 1.0 - panelWidth - rightMarginX;
                 top = marginY;
                 break;
         }
