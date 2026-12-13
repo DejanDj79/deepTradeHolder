@@ -16,7 +16,14 @@ if (-not $OutputPath) {
 $uri = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
 $response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 20 -Headers @{ Accept = 'application/json' } -UserAgent 'deepTradeHolder/1.4 EconomicCalendar'
 if ($response.Content.TrimStart() -notmatch '^\[') { throw 'Unexpected calendar response.' }
-$events = @($response.Content | ConvertFrom-Json)
+# Windows PowerShell 5.1 emits the entire decoded array as one pipeline
+# object. Assign it first, then enumerate its elements as a collection.
+$decoded = ConvertFrom-Json -InputObject $response.Content
+$events = @($decoded)
+if ($events.Count -eq 1 -and $events[0] -is [array]) {
+    $events = @($events[0])
+}
+Write-Host "Received $($events.Count) calendar rows (PowerShell $($PSVersionTable.PSVersion))."
 if ($events.Count -eq 0 -or $events.Count -gt 1000) { throw 'Empty or oversized calendar response.' }
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 # Weekly export follows the US/Eastern calendar. Reject a previous week's feed
@@ -50,7 +57,12 @@ function Convert-CalendarInstant($value) {
 
 $seen = @{}
 $currentWeekRows = 0
+$datedRows = 0
+$firstDate = [long]::MaxValue
+$lastDate = [long]::MinValue
+$invalidDates = 0
 foreach ($e in $events) {
+    if ($e -is [array]) { throw 'Unexpected nested event array after JSON decoding.' }
     if (-not $e.title -or -not $e.country -or -not $e.impact) {
         throw 'Incomplete Forex Factory event metadata.'
     }
@@ -63,8 +75,13 @@ foreach ($e in $events) {
         }
         # Non-target events (holidays, low impact, etc.) must not prevent
         # valid USD high-impact releases from being written.
+        $invalidDates++
+        if ($invalidDates -eq 1) { Write-Warning "Example invalid non-target date: '$($e.date)' ($($e.title))" }
         continue
     }
+    $datedRows++
+    $firstDate = [Math]::Min($firstDate, $ts)
+    $lastDate = [Math]::Max($lastDate, $ts)
     if ($ts -ge $from -and $ts -le $to) { $currentWeekRows++ }
     if (-not $isTarget) { continue }
     if ($ts -lt $from -or $ts -gt $to) {
@@ -77,7 +94,9 @@ foreach ($e in $events) {
     if (-not $seen.ContainsKey($line)) { $seen[$line] = $true; $lines.Add($line) }
 }
 if ($currentWeekRows -eq 0) {
-    throw 'No dated events in the expected calendar week; retaining previous file.'
+    $expected = "$([DateTimeOffset]::FromUnixTimeSeconds($from).ToString('u')) .. $([DateTimeOffset]::FromUnixTimeSeconds($to).ToString('u'))"
+    $actual = if ($datedRows -gt 0) { "$([DateTimeOffset]::FromUnixTimeSeconds($firstDate).ToString('u')) .. $([DateTimeOffset]::FromUnixTimeSeconds($lastDate).ToString('u'))" } else { 'none' }
+    throw "No dates in expected week. Expected UTC: $expected. Feed UTC: $actual. Parsed: $datedRows/$($events.Count). Invalid: $invalidDates. Retaining previous file."
 }
 $directory = Split-Path -Parent $OutputPath
 if (-not $directory) { throw 'Use an absolute OutputPath.' }
