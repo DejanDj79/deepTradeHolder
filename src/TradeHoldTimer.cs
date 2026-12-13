@@ -468,7 +468,7 @@ public class TradeHoldTimer : Indicator
         _title.X = textX;
         _title.Y = top + pad * layoutScale;
         _title.FontSize = FontSize + 1;
-        _title.Text = "TRADE HOLD TIMER | v1.8";
+        _title.Text = "TRADE HOLD TIMER | v1.9";
 
         AddBox(_headerDivider, textX, top + (pad + line) * layoutScale,
             right - width * .045, top + (pad + line) * layoutScale + dividerHeight);
@@ -661,8 +661,13 @@ public class TradeHoldTimer : Indicator
 
         long window = Math.Clamp(NewsWarningMinutes, 1, 60) * 60L;
         long postWindow = Math.Clamp(NewsPostWarningMinutes, 0, 60) * 60L;
+        // The weekly schedule is downloaded once per local day. Allow a
+        // two-hour grace period for a missed or delayed daily refresh, but
+        // never accept a snapshot outside its calendar coverage.
+        const long maxCalendarAge = 26 * 60 * 60L;
         bool fresh = _newsFileValid && _newsFetchedUtc <= now + 120 &&
-            now - _newsFetchedUtc <= 2700 && now - _newsGeneratedUtc <= 5400 &&
+            now - _newsFetchedUtc <= maxCalendarAge &&
+            now - _newsGeneratedUtc <= maxCalendarAge &&
             _newsFromUtc <= now && _newsToUtc >= now + window;
         var upcoming = new List<NewsEvent>();
         if (_newsFileValid)
