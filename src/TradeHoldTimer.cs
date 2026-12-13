@@ -139,7 +139,7 @@ public class TradeHoldTimer : Indicator
     public override void OnSet(bool setDefault, bool themeOverride)
     {
         OnEndCall = CallHandler.HistRT;
-        Description = $"Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
+        Description = $"v1.1 | Min {MinimumHoldSeconds}s · Safe {MinimumHoldSeconds + SafetyBufferSeconds}s";
     }
 
     public override void OnLoad()
@@ -227,7 +227,7 @@ public class TradeHoldTimer : Indicator
         _title.X = textX;
         _title.Y = top + 0.018 * layoutScale;
         _title.FontSize = FontSize + 1;
-        _title.Text = "TRADE HOLD TIMER";
+        _title.Text = "TRADE HOLD TIMER | v1.1";
 
         _columns.X = textX;
         _columns.Y = top + 0.058 * layoutScale;
