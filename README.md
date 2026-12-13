@@ -73,7 +73,7 @@ The sound fires once when the overall status enters `ALL SAFE`. Adding a new ent
 ### Layout
 
 - **Visible rows** — maximum number of active entry timers displayed; if there are more, the newest rows are shown
-- **Panel position** — `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`
+- **Panel position** — `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`; positions the entire panel including the expandable news section
 - **Font size**
 
 ## Requirements
