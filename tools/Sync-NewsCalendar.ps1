@@ -3,7 +3,9 @@
 param(
     [string]$OutputPath = '',
     [ValidatePattern('^(USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY)(,(USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNY))*$')]
-    [string]$Currencies = 'USD'
+    [string]$Currencies = 'USD',
+    [ValidateRange(0, 1440)]
+    [int]$DeferMinutes = 0
 )
 $ErrorActionPreference = 'Stop'
 if (-not $OutputPath) {
@@ -13,8 +15,73 @@ if (-not $OutputPath) {
     }
     $OutputPath = Join-Path $docs 'Deepchart\tradehold-news.txt'
 }
-$uri = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
-$response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 20 -Headers @{ Accept = 'application/json' } -UserAgent 'deepTradeHolder/1.4 EconomicCalendar'
+# A persistent request gate prevents the scheduled task and manual runs
+# from repeatedly hitting a rate-limited endpoint. The exclusive file handle
+# also prevents overlapping sync processes on this installation.
+$directory = Split-Path -Parent $OutputPath
+if (-not $directory) { throw 'Use an absolute OutputPath.' }
+[IO.Directory]::CreateDirectory($directory) | Out-Null
+$gatePath = "$OutputPath.retry-after"
+try {
+    $gate = [IO.File]::Open($gatePath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+} catch [IO.IOException] {
+    Write-Host 'Calendar sync already running or request gate unavailable; no request sent.'
+    return
+}
+function Set-NextRequest([long]$seconds) {
+    $bytes = [Text.Encoding]::ASCII.GetBytes([string]$seconds)
+    $gate.Position = 0
+    $gate.SetLength(0)
+    $gate.Write($bytes, 0, $bytes.Length)
+    $gate.Flush()
+}
+try {
+    $nextAllowed = 0L
+    if ($gate.Length -gt 0) {
+        if ($gate.Length -gt 32) { throw 'Invalid calendar request gate; no request sent.' }
+        $buffer = New-Object byte[] ([int]$gate.Length)
+        $read = $gate.Read($buffer, 0, $buffer.Length)
+        if (-not [long]::TryParse([Text.Encoding]::ASCII.GetString($buffer, 0, $read), [ref]$nextAllowed)) {
+            throw 'Invalid calendar request gate; no request sent.'
+        }
+    }
+    $requestTime = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if ($DeferMinutes -gt 0) {
+        $nextAllowed = [Math]::Max($nextAllowed, ($requestTime + 60L * $DeferMinutes))
+        Set-NextRequest $nextAllowed
+        Write-Host "Calendar request deferred until $([DateTimeOffset]::FromUnixTimeSeconds($nextAllowed).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss zzz')). No request sent."
+        return
+    }
+    if ($requestTime -lt $nextAllowed) {
+        Write-Host "Calendar request deferred until $([DateTimeOffset]::FromUnixTimeSeconds($nextAllowed).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss zzz')). No request sent."
+        return
+    }
+    # Set the gate before any network activity, even if parsing or download fails.
+    Set-NextRequest ($requestTime + 900L)
+    $uri = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
+    try {
+        $response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 20 -Headers @{ Accept = 'application/json' } -UserAgent 'deepTradeHolder/1.4 EconomicCalendar'
+    } catch {
+        $http = $_.Exception.Response
+        if ($null -ne $http -and [int]$http.StatusCode -eq 429) {
+            $nowRetry = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            $retry = $http.Headers['Retry-After']
+            $delay = 3600L
+            if ($retry) {
+                $delta = 0L
+                $date = [DateTimeOffset]::MinValue
+                if ([long]::TryParse([string]$retry, [ref]$delta) -and $delta -ge 0 -and $delta -le 253402300799L - $nowRetry) {
+                    $delay = [Math]::Max(900L, $delta)
+                } elseif ([DateTimeOffset]::TryParse([string]$retry, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$date)) {
+                    $delay = [Math]::Max(900L, ($date.ToUnixTimeSeconds() - $nowRetry))
+                }
+            }
+            $nextAllowed = $nowRetry + $delay
+            Set-NextRequest $nextAllowed
+            throw "Forex Factory HTTP 429. Next permitted request: $([DateTimeOffset]::FromUnixTimeSeconds($nextAllowed).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss zzz')). Existing calendar retained."
+        }
+        throw
+    }
 if ($response.Content.TrimStart() -notmatch '^\[') { throw 'Unexpected calendar response.' }
 # Windows PowerShell 5.1 emits the entire decoded array as one pipeline
 # object. Assign it first, then enumerate its elements as a collection.
@@ -110,3 +177,7 @@ try {
     if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
 }
 Write-Host "Updated $($lines.Count - 1) high-impact Forex Factory events: $OutputPath"
+
+} finally {
+    $gate.Dispose()
+}
