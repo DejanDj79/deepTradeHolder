@@ -10,10 +10,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $OutputPath) {
-    $docs = Join-Path $env:USERPROFILE 'Documents'
-    if ($env:OneDrive -and (Test-Path (Join-Path $env:OneDrive 'Documents'))) {
-        $docs = Join-Path $env:OneDrive 'Documents'
-    }
+    $docs = [Environment]::GetFolderPath('MyDocuments')
+    if (-not $docs) { $docs = Join-Path $env:USERPROFILE 'Documents' }
     $OutputPath = Join-Path $docs 'Deepchart\tradehold-news.txt'
 }
 # A persistent request gate prevents the scheduled task and manual runs
