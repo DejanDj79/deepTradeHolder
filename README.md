@@ -2,21 +2,22 @@
 
 A DeepCharts C# custom indicator for monitoring the age of active futures entries and making a configurable minimum-hold threshold obvious during fast trading.
 
-## Current version (v1.9)
+## Current version (v1.10)
 
 The panel displays a single net futures position for the selected chart account and symbol. It reads `TradingApi.PositionNetQuantity` and measures time from the most recent observed entry, increase in absolute quantity, or reversal.
 
 ```text
 FLAT → LONG 1     = start timer
 LONG 1 → LONG 2   = reset timer, display LONG 2
-LONG 2 → LONG 1   = keep timer, display LONG 1
+LONG 2 → LONG 1   = keep active timer or SAFE state, display LONG 1
+HOLD → SAFE       = stop and reset elapsed to 00:00.0; latch SAFE
 LONG 1 → FLAT     = clear timer
 LONG → SHORT      = reset timer for the opposite side
 ```
 
 Partial exits do not shorten the timer: the inspected API cannot identify which lot was closed. The indicator cannot detect fills that leave the net quantity unchanged between observations, and the timestamp is an observation time rather than a confirmed execution timestamp.
 
-Default timing: **15 seconds minimum + 2 seconds buffer = SAFE at 17 seconds**. The indicator is a timing aid and not a guarantee of prop-firm compliance. Earlier versions were tested on SIM and the user's prop account; v1.9 requires local validation.
+Default timing: **15 seconds minimum + 2 seconds buffer = SAFE at 17 seconds**. The indicator is a timing aid and not a guarantee of prop-firm compliance. Earlier versions were tested on SIM and the user's prop account; v1.10 requires local validation.
 
 ## Settings
 
@@ -118,6 +119,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools\Sync-NewsCal
 The calendar uses UTC internally; displayed times use the Windows local
 timezone. Synchronize the Windows clock. Missing, malformed or stale calendar
 data produces a visible warning rather than implying there are no news events.
+The banner distinguishes expired coverage, excessive snapshot age (hours),
+clock mismatch, future coverage and unavailable data.
 The Forex Factory JSON export may not distinguish tentative times from confirmed scheduled times. The indicator reads the file
 through the SDK's desktop personal-only file API (the installed API declaration was inspected, but runtime access is not yet verified); notifications are updated
 on real-time chart calculation callbacks, not an independent wall-clock
