@@ -79,7 +79,7 @@ dotnet build src\deepTradeHolder.csproj `
   -p:DeepchartDir="D:\Path\To\Deepchart\"
 ```
 
-On systems where Documents is redirected to OneDrive, this project prefers the corresponding OneDrive DeepCharts Indicators folder. Otherwise it falls back to the normal Documents path.
+The build and calendar scripts resolve the actual Windows Documents known folder, including OneDrive only if Windows has redirected Documents there. The existence of a separate OneDrive Documents folder does not change the destination.
 
 After building, reload/restart DeepCharts and look under **Indicators → Personal → Trade Hold Timer**.
 
@@ -110,7 +110,7 @@ in PowerShell:
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools\Install-NewsCalendarTask.ps1
 ```
 
-The installer replaces the previous task with a per-user Windows scheduled task at 12:00 local time (override with `-RefreshTime HH:mm`) plus logon catch-up. It sends no immediate network request. A valid snapshot already fetched that local day suppresses further automatic downloads; failed scheduled runs may retry twice at one-hour intervals, respecting Retry-After. If no snapshot exists, start the installed task once with `Start-ScheduledTask -TaskName 'deepTradeHolder-NewsCalendar'`. The indicator accepts a snapshot for at most 26 hours and still checks coverage. Daily retrieval can miss intraday calendar changes; verify important release times independently. Leave **Calendar file override** blank to use the path embedded at build time, based on the default DeepCharts Indicators directory. For a nonstandard directory, use the same explicit calendar path for both the sync script and the indicator override. Enable the news alert and set the warning interval as desired. Keep the repository in its installed location. To refresh manually:
+The installer replaces the previous task with a per-user Windows scheduled task at 12:00 local time (override with `-RefreshTime HH:mm`) plus logon catch-up. It sends no immediate network request. A valid snapshot already fetched that local day suppresses further automatic downloads; failed scheduled runs may retry twice at one-hour intervals, respecting Retry-After. After reinstalling the task, or if no snapshot exists, start the installed task once with `Start-ScheduledTask -TaskName 'deepTradeHolder-NewsCalendar'`. The indicator accepts a snapshot for at most 26 hours and still checks coverage. Daily retrieval can miss intraday calendar changes; verify important release times independently. Leave **Calendar file override** blank to use the path embedded at build time, based on the default DeepCharts Indicators directory. For a nonstandard directory, use the same explicit calendar path for both the sync script and the indicator override. Enable the news alert and set the warning interval as desired. If you move the repository, rerun the task installer from its new location to update the registered script path. To refresh manually:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tools\Sync-NewsCalendar.ps1
