@@ -16,14 +16,15 @@
     <DeepchartLibDir>$([MSBuild]::EnsureTrailingSlash('$(DeepchartDir)'))</DeepchartLibDir>
     <DeepchartDevId Condition="'$(DeepchartDevId)' == ''">YOUR-DEV-ID</DeepchartDevId>
 
-    <!-- DeepCharts follows the Windows Documents folder. On systems where Documents is redirected
-         to OneDrive, prefer that location; otherwise use the normal user Documents folder. -->
-    <DeepchartIndicatorsDir Condition="'$(DeepchartIndicatorsDir)' == '' and '$(OneDrive)' != '' and Exists('$(OneDrive)\Documents')">$(OneDrive)\Documents\Deepchart\Indicators\</DeepchartIndicatorsDir>
+    <!-- Resolve the actual Windows Documents known folder, including redirection.
+         Merely having a OneDrive Documents directory does not imply redirection. -->
+    <DeepchartDocumentsDir>$([System.Environment]::GetFolderPath(SpecialFolder.MyDocuments))</DeepchartDocumentsDir>
+    <DeepchartIndicatorsDir Condition="'$(DeepchartIndicatorsDir)' == '' and '$(DeepchartDocumentsDir)' != ''">$(DeepchartDocumentsDir)\Deepchart\Indicators\</DeepchartIndicatorsDir>
     <DeepchartIndicatorsDir Condition="'$(DeepchartIndicatorsDir)' == ''">$(UserProfile)\Documents\Deepchart\Indicators\</DeepchartIndicatorsDir>
     <OutputPath Condition="'$(OutputPath)' == ''">$(DeepchartIndicatorsDir)</OutputPath>
-    <!-- The sync script uses the same Documents/OneDrive selection. Embed the
+    <!-- The sync script uses the same Windows Documents known folder. Embed the
          default path at build time: no filesystem or environment calls in the indicator. -->
-    <NewsCalendarFile Condition="'$(NewsCalendarFile)' == ''">$([System.IO.Path]::GetFullPath('$(DeepchartIndicatorsDir)..\tradehold-news.txt'))</NewsCalendarFile>
+    <NewsCalendarFile Condition="'$(NewsCalendarFile)' == ''">$([System.IO.Path]::GetFullPath('$([MSBuild]::EnsureTrailingSlash('$(DeepchartIndicatorsDir)'))..\tradehold-news.txt'))</NewsCalendarFile>
   </PropertyGroup>
 
   <ItemGroup>
