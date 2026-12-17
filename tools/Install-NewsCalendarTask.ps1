@@ -7,10 +7,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $sync = Join-Path $PSScriptRoot 'Sync-NewsCalendar.ps1'
-$docs = Join-Path $env:USERPROFILE 'Documents'
-if ($env:OneDrive -and (Test-Path (Join-Path $env:OneDrive 'Documents'))) {
-    $docs = Join-Path $env:OneDrive 'Documents'
-}
+$docs = [Environment]::GetFolderPath('MyDocuments')
+if (-not $docs) { $docs = Join-Path $env:USERPROFILE 'Documents' }
 $output = Join-Path $docs 'Deepchart\tradehold-news.txt'
 $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "{0}" -Currencies "{1}" -OutputPath "{2}" -OncePerDay' -f $sync,$Currencies,$output
