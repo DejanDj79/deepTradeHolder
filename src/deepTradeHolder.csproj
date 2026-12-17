@@ -24,7 +24,8 @@
     <OutputPath Condition="'$(OutputPath)' == ''">$(DeepchartIndicatorsDir)</OutputPath>
     <!-- The sync script uses the same Windows Documents known folder. Embed the
          default path at build time: no filesystem or environment calls in the indicator. -->
-    <NewsCalendarFile Condition="'$(NewsCalendarFile)' == ''">$([System.IO.Path]::GetFullPath('$([MSBuild]::EnsureTrailingSlash('$(DeepchartIndicatorsDir)'))..\tradehold-news.txt'))</NewsCalendarFile>
+    <DeepchartIndicatorsPath>$([MSBuild]::EnsureTrailingSlash('$(DeepchartIndicatorsDir)'))</DeepchartIndicatorsPath>
+    <NewsCalendarFile Condition="'$(NewsCalendarFile)' == ''">$([System.IO.Path]::GetFullPath('$(DeepchartIndicatorsPath)..\tradehold-news.txt'))</NewsCalendarFile>
   </PropertyGroup>
 
   <ItemGroup>
