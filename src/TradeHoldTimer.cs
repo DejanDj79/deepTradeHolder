@@ -248,7 +248,7 @@ public class TradeHoldTimer : Indicator
     private DateTime _lastEntryUtc;
     private decimal _lastNetQuantity;
     private bool _positionStateInitialized;
-    private bool _allSafeAlerted;
+    private bool _positionSafe;
     private bool _hasDisplayState;
     private bool _displayNews;
 
@@ -310,7 +310,7 @@ public class TradeHoldTimer : Indicator
         _lastEntryUtc = DateTime.MinValue;
         _lastNetQuantity = 0;
         _positionStateInitialized = false;
-        _allSafeAlerted = false;
+        _positionSafe = false;
 
         StatusMessage = null;
     }
@@ -362,13 +362,33 @@ public class TradeHoldTimer : Indicator
         UpdateNewsBanner(isRt);
         _displayNews = _newsBanner.Visible;
 
-        // One net position, one timer: reset on entry, reversal or scale-in.
-        // A reduction cannot prove which lot was closed, so retain the timer.
-        TimeSpan elapsed = _lastNetQuantity == 0 ? TimeSpan.Zero :
-            DateTime.UtcNow - _lastEntryUtc;
+        // Count only until the safety threshold. SAFE is latched separately
+        // from the timer, and is cleared only on flat, entry, reversal or scale-in.
+        TimeSpan elapsed = _lastNetQuantity == 0 || _positionSafe || _lastEntryUtc == DateTime.MinValue
+            ? TimeSpan.Zero : DateTime.UtcNow - _lastEntryUtc;
         if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+        if (isRt && _lastNetQuantity != 0 && !_positionSafe &&
+            _lastEntryUtc != DateTime.MinValue &&
+            elapsed.TotalSeconds >= MinimumHoldSeconds + SafetyBufferSeconds)
+        {
+            _positionSafe = true;
+            _lastEntryUtc = DateTime.MinValue;
+            elapsed = TimeSpan.Zero;
+            if (EnableAllSafeAlert && !string.IsNullOrWhiteSpace(AlertName?.SelValue))
+                VAn.PlayAlert(AlertName.SelValue);
+        }
         ColorRef positionColor = PositionFlatColor;
-        string positionStatus = _lastNetQuantity == 0 ? "WAITING" : GetStatus(elapsed, out positionColor);
+        string positionStatus = "WAITING";
+        if (_lastNetQuantity != 0)
+        {
+            if (_positionSafe)
+            {
+                positionStatus = "SAFE";
+                positionColor = PositionSafeColor;
+            }
+            else
+                positionStatus = GetStatus(elapsed, out positionColor);
+        }
         string[] values = {
             _lastNetQuantity > 0 ? "LONG" : _lastNetQuantity < 0 ? "SHORT" : "FLAT",
             _lastNetQuantity == 0 ? "--" : Math.Abs(_lastNetQuantity).ToString(),
@@ -379,25 +399,6 @@ public class TradeHoldTimer : Indicator
         {
             cells[j].Text = values[j];
             cells[j].ForeColor = positionColor;
-        }
-
-        // Keep the same audible alert without rendering a duplicate status row.
-        bool allSafeNow = _lastNetQuantity != 0 &&
-            elapsed.TotalSeconds >= MinimumHoldSeconds + SafetyBufferSeconds;
-
-        if (allSafeNow)
-        {
-            if (isRt && EnableAllSafeAlert && !_allSafeAlerted)
-            {
-                if (!string.IsNullOrWhiteSpace(AlertName?.SelValue))
-                    VAn.PlayAlert(AlertName.SelValue);
-
-                _allSafeAlerted = true;
-            }
-        }
-        else
-        {
-            _allSafeAlerted = false;
         }
 
         _hasDisplayState = true;
@@ -468,7 +469,7 @@ public class TradeHoldTimer : Indicator
         _title.X = textX;
         _title.Y = top + pad * layoutScale;
         _title.FontSize = FontSize + 1;
-        _title.Text = "TRADE HOLD TIMER | v1.9";
+        _title.Text = "TRADE HOLD TIMER | v1.10";
 
         AddBox(_headerDivider, textX, top + (pad + line) * layoutScale,
             right - width * .045, top + (pad + line) * layoutScale + dividerHeight);
@@ -665,10 +666,19 @@ public class TradeHoldTimer : Indicator
         // two-hour grace period for a missed or delayed daily refresh, but
         // never accept a snapshot outside its calendar coverage.
         const long maxCalendarAge = 26 * 60 * 60L;
-        bool fresh = _newsFileValid && _newsFetchedUtc <= now + 120 &&
-            now - _newsFetchedUtc <= maxCalendarAge &&
-            now - _newsGeneratedUtc <= maxCalendarAge &&
-            _newsFromUtc <= now && _newsToUtc >= now + window;
+        string calendarIssue = "";
+        if (_newsReadError.Length != 0) calendarIssue = _newsReadError;
+        else if (!_newsFileValid) calendarIssue = "Calendar unavailable";
+        else if (_newsFetchedUtc > now + 120 || _newsGeneratedUtc > now + 120)
+            calendarIssue = "Calendar clock mismatch";
+        else if (_newsFromUtc > now) calendarIssue = "Calendar not yet valid";
+        else if (_newsToUtc < now + window) calendarIssue = "Calendar coverage expired";
+        else if (now - _newsFetchedUtc > maxCalendarAge || now - _newsGeneratedUtc > maxCalendarAge)
+        {
+            long ageHours = Math.Max(now - _newsFetchedUtc, now - _newsGeneratedUtc) / 3600;
+            calendarIssue = $"Calendar stale ({ageHours}h)";
+        }
+        bool fresh = calendarIssue.Length == 0;
         var upcoming = new List<NewsEvent>();
         if (_newsFileValid)
         {
@@ -682,9 +692,9 @@ public class TradeHoldTimer : Indicator
         }
         if (upcoming.Count == 0)
         {
-            if (!fresh || _newsReadError.Length != 0)
+            if (!fresh)
             {
-                _newsBanner.Text = "NEWS | " + (_newsReadError.Length != 0 ? _newsReadError : "Calendar stale / incomplete");
+                _newsBanner.Text = "NEWS | " + calendarIssue;
                 _newsBanner.Visible = true;
             }
             else
@@ -728,7 +738,7 @@ public class TradeHoldTimer : Indicator
                 (news.Status == "tentative" ? " ?" : "");
         }
         if (upcoming.Count > 3) text += $"\n+{upcoming.Count - 3} more";
-        if (!fresh || _newsReadError.Length != 0) text += "\nWARNING: calendar not verified / stale";
+        if (!fresh) text += "\nWARNING: " + calendarIssue;
         if (!isRt) text += "\nWaiting for live updates";
         _newsBanner.Text = text;
         _newsBanner.Visible = true;
@@ -738,13 +748,17 @@ public class TradeHoldTimer : Indicator
     {
         decimal previous = _lastNetQuantity;
         if (net == 0)
+        {
             _lastEntryUtc = DateTime.MinValue;
+            _positionSafe = false;
+        }
         else if (!_positionStateInitialized || previous == 0 ||
             Math.Sign(previous) != Math.Sign(net) || Math.Abs(net) > Math.Abs(previous))
         {
             _lastEntryUtc = DateTime.UtcNow;
-            _allSafeAlerted = false;
+            _positionSafe = false;
         }
+        // Partial exits retain the existing active timer or latched SAFE state.
         _positionStateInitialized = true;
         _lastNetQuantity = net;
     }
