@@ -200,7 +200,16 @@ if (-not $directory) { throw 'Use an absolute OutputPath.' }
 $temp = "$OutputPath.$([Guid]::NewGuid().ToString('N')).tmp"
 try {
     [IO.File]::WriteAllLines($temp, $lines, [Text.UTF8Encoding]::new($false))
-    if ([IO.File]::Exists($OutputPath)) { [IO.File]::Replace($temp, $OutputPath, $null) }
+    if ([IO.File]::Exists($OutputPath)) {
+        # Windows PowerShell 5.1 may coerce a null string argument to an
+        # empty path. Use a real, unique backup path for atomic replacement.
+        $backup = "$temp.bak"
+        [IO.File]::Replace($temp, $OutputPath, $backup)
+        # Only remove the backup after a successful replacement. A cleanup
+        # failure must not turn a successfully refreshed calendar into a failure.
+        try { [IO.File]::Delete($backup) }
+        catch { Write-Warning "Calendar updated; could not remove backup '$backup': $($_.Exception.Message)" }
+    }
     else { [IO.File]::Move($temp, $OutputPath) }
 } finally {
     if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
