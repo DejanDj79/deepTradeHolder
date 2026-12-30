@@ -469,7 +469,7 @@ public class TradeHoldTimer : Indicator
         _title.X = textX;
         _title.Y = top + pad * layoutScale;
         _title.FontSize = FontSize + 1;
-        _title.Text = "TRADE HOLD TIMER | v1.10";
+        _title.Text = "TRADE HOLD TIMER | v1.11";
 
         AddBox(_headerDivider, textX, top + (pad + line) * layoutScale,
             right - width * .045, top + (pad + line) * layoutScale + dividerHeight);
@@ -699,7 +699,26 @@ public class TradeHoldTimer : Indicator
             }
             else
             {
-                _newsBanner.Text = isRt ? "NEWS | No active warning" : "NEWS | Waiting for live updates";
+                // Show the next event for the current local calendar day, even
+                // outside the active warning window. Do not imply tomorrow's
+                // event is today, and never hide an active warning.
+                var today = DateTime.UtcNow.ToLocalTime().Date;
+                var next = _newsEvents.Where(e => e.ReleaseUtc > now &&
+                    UnixEpochUtc.AddSeconds(e.ReleaseUtc).ToLocalTime().Date == today)
+                    .OrderBy(e => e.ReleaseUtc).FirstOrDefault();
+                if (!isRt)
+                    _newsBanner.Text = "NEWS | Waiting for live updates";
+                else if (next != null)
+                {
+                    string nextTime = UnixEpochUtc.AddSeconds(next.ReleaseUtc).ToLocalTime().ToString("HH:mm");
+                    string nextTitle = next.Title.Length > 27 ? next.Title.Substring(0, 24) + "..." : next.Title;
+                    _newsBanner.Text = $"NEXT NEWS | {nextTime} {next.Currency}\n{nextTitle}" +
+                        (next.Status == "tentative" ? " ?" : "");
+                }
+                else if (_newsToUtc >= (long)(today.AddDays(1).ToUniversalTime() - UnixEpochUtc).TotalSeconds - 1)
+                    _newsBanner.Text = "NEWS | No more news today";
+                else
+                    _newsBanner.Text = "NEWS | No active warning";
                 _newsBackground.BackColor = NewsIdleFillColor;
                 _newsBackground.LineColor = NewsIdleBorderColor;
                 _newsBanner.ForeColor = NewsIdleTextColor;
