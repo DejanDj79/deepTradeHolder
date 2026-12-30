@@ -2,7 +2,7 @@
 
 A DeepCharts C# custom indicator for monitoring the age of active futures entries and making a configurable minimum-hold threshold obvious during fast trading.
 
-## Current version (v1.10)
+## Current version (v1.11)
 
 The panel displays a single net futures position for the selected chart account and symbol. It reads `TradingApi.PositionNetQuantity` and measures time from the most recent observed entry, increase in absolute quantity, or reversal.
 
@@ -17,7 +17,7 @@ LONG → SHORT      = reset timer for the opposite side
 
 Partial exits do not shorten the timer: the inspected API cannot identify which lot was closed. The indicator cannot detect fills that leave the net quantity unchanged between observations, and the timestamp is an observation time rather than a confirmed execution timestamp.
 
-Default timing: **15 seconds minimum + 2 seconds buffer = SAFE at 17 seconds**. The indicator is a timing aid and not a guarantee of prop-firm compliance. Earlier versions were tested on SIM and the user's prop account; v1.10 requires local validation.
+Default timing: **15 seconds minimum + 2 seconds buffer = SAFE at 17 seconds**. The indicator is a timing aid and not a guarantee of prop-firm compliance. Earlier versions were tested on SIM and the user's prop account; v1.11 requires local validation.
 
 ## Settings
 
@@ -85,6 +85,8 @@ After building, reload/restart DeepCharts and look under **Indicators → Person
 
 
 ## High-impact economic news (desktop personal indicator)
+
+Outside active warning windows, a valid calendar shows the next high-impact event for the current Windows local day (time, currency and title). After the final event, it shows `NEWS | No more news today` only when coverage extends through the end of that day. Stale or invalid calendar warnings take precedence over the next-event preview.
 
 The chart displays a countdown and scheduled release title during the configured
 pre-news warning window (10 minutes by default), even while the position is flat.
